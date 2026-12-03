@@ -1,0 +1,38 @@
+sequenceDiagram
+  actor U as User / Trigger
+  participant API as Operation layer
+  participant TG as Trust gateway
+  participant AR as Agent registry
+  participant OR as Orchestrator
+  participant CTX as Context assembler
+  participant PR as Provider adapter
+  participant LLM as Model provider
+  participant AP as Approval gate
+  participant TR as Tool registry
+  participant AUD as Execution ledger / durable audit
+
+  U->>API: Request / trigger payload (untrusted)
+  API->>TG: Resolve human + agent principal + tenant
+  TG->>AR: Load agent version, tools, budget
+  AR-->>OR: Authorised run context
+  OR->>CTX: Assemble permission-filtered typed context
+  CTX-->>OR: Grounded context
+  alt Deterministic path sufficient
+    OR->>API: Approved operation directly (no model call)
+  else Reasoning required
+    OR->>PR: Model call with normalised tool schemas
+    PR->>LLM: Provider request
+    LLM-->>PR: Tool call proposal (untrusted)
+    PR-->>OR: Normalised tool call
+    OR->>TG: Authorise tool + exact parameters
+    alt Approval tier requires it
+      OR->>AP: Create approval with operation fingerprint
+      AP-->>OR: Decision + one-time token
+      Note over AP,OR: Fingerprint: principal, agent/tool ID + version,<br/>exact params, target resource + version,<br/>tenant, auth context, expiry
+    end
+    OR->>TR: Execute via operation layer (idempotency key, token consumed)
+    TR->>TR: Verify fingerprint unchanged; else fresh approval
+    TR-->>OR: Validated result
+  end
+  OR->>AUD: Durable intent/outbox + trace + outcome
+  Note over TR,AUD: External side effect and ledger write are not atomic.<br/>Crash recovery reconciles via fingerprint + idempotency key.

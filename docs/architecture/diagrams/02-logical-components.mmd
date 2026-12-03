@@ -1,0 +1,64 @@
+flowchart TB
+  subgraph Experience[Experience module - web first]
+    WEB[Web SPA]
+    DASH[Dashboard & reporting views]
+  end
+  subgraph Boundary[Boundary]
+    API[Versioned REST API<br/>opaque denial references]
+    TG[Trust gateway<br/>identity, policy, scoped decisions]
+  end
+  subgraph Core[Platform Core]
+    ID[Identity & access<br/>orgs, workspaces, teams, roles]
+  end
+  subgraph Substrate[Data Foundation - mechanisms only]
+    DF[Metadata, persistence, associations<br/>lists substrate, repositories]
+  end
+  subgraph Truth[Business modules - business truth]
+    CRM[CRM & Sales<br/>entities, lifecycle, invariants]
+    WORK[Work management<br/>task & activity behaviour]
+  end
+  subgraph Intel[Intelligence]
+    WF[Workflow engine<br/>durable state, versions, approvals]
+    AG[Agent platform<br/>registry, orchestration, tools]
+    ADAPT[Provider adapters]
+  end
+  subgraph Cross[Cross-cutting]
+    INTEG[Integration layer]
+    AUDIT[Durable security audit<br/>+ execution history]
+    TELE[Operational telemetry<br/>logs, metrics, traces]
+    BG[Background execution & scheduling]
+  end
+
+  WEB --> API
+  DASH --> API
+  API --> TG
+  TG --> ID
+  TG --> DF
+  TG --> CRM
+  TG --> WORK
+  TG --> WF
+  TG --> AG
+  CRM --> DF
+  WORK --> DF
+  WF --> DF
+  AG --> DF
+  AG --> WF
+  AG --> ADAPT
+  CRM --> AUDIT
+  WORK --> AUDIT
+  WF --> AUDIT
+  AG --> AUDIT
+  API --> TELE
+  TG --> TELE
+  WF --> TELE
+  AG --> TELE
+  WF --> BG
+  INTEG --> AUDIT
+  DF --> STORE[(Storage adapters)]
+  WF --> STORE
+  AUDIT --> STORE
+
+  note right of TG
+    Gateway never calls business modules
+    no circular dependency
+  end note

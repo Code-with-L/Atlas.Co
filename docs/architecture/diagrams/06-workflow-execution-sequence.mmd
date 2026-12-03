@@ -1,0 +1,39 @@
+sequenceDiagram
+  participant T as Trigger
+  participant DB as State + outbox (one transaction)
+  participant REL as Outbox relay
+  participant Q as Durable transport
+  participant WE as Workflow engine
+  participant V as Version store
+  participant TG as Trust gateway
+  participant AP as Approval gate
+  participant AUD as Execution history
+
+  T->>DB: Persist state change + outbox event atomically
+  DB->>REL: Relay publishes event
+  REL->>Q: Event (at-least-once)
+  Q->>WE: Claim + inbox dedupe by event ID
+  WE->>V: Load pinned definition version
+  loop Steps
+    WE->>TG: Revalidate authorization at execution
+    alt Approval step
+      WE->>AP: Request decision (one-time token)
+      AP-->>WE: Decision; duplicates rejected
+      WE->>AUD: Persist quiesced state
+    else Automated step
+      WE->>AUD: Persist step intent + idempotency key
+      WE->>WE: Execute; reconcile after crash
+    end
+    WE->>AUD: Append transition (input, output, actor)
+  end
+  alt Transient failure
+    WE->>Q: Retry with same idempotency key
+  else Permanent failure
+    WE->>AUD: Dead-letter + classify; manual replay
+  end
+  alt Cancellation requested
+    WE->>WE: Check boundary before next external call
+    WE->>AUD: Compensate where supported; else human follow-up
+  end
+  WE->>AUD: Final outcome
+  Note over WE,AUD: Engine owns state transitions; transport never mutates state directly.<br/>Definition changes affect new instances only.

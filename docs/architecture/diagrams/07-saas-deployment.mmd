@@ -1,0 +1,41 @@
+flowchart TB
+  subgraph Internet
+    C[Web browser client]
+    IDP[(External IdP)]
+    LLM[(Model providers)]
+    EXT[(External integrations/email)]
+  end
+
+  subgraph SaaS[ATLAS SaaS environment - first release]
+    LB[Load balancer / TLS termination]
+    APP[Application role<br/>same versioned release: API + web + gateway]
+    WRK[Worker role<br/>same versioned release: workflow + jobs + agent runs]
+    DB[(Relational store<br/>tenant-key isolation + policy candidate)]
+    Q[(Durable transport store)]
+    BLOB[(Object/blob storage)]
+    SEC[(Managed secrets store)]
+    TELE[Telemetry collection<br/>vendor-agnostic instrumentation]
+  end
+
+  C --> LB --> APP
+  APP --> DB
+  APP --> Q
+  APP --> BLOB
+  APP --> SEC
+  WRK --> Q
+  WRK --> DB
+  WRK --> BLOB
+  WRK --> SEC
+  APP --> IDP
+  WRK --> LLM
+  WRK --> EXT
+  APP --> TELE
+  WRK --> TELE
+  DB -.backups.-> BLOB
+
+  note right of SaaS
+    One versioned release, two execution roles.
+    Not two independently versioned products.
+    Secrets never in image or source.
+    No RPO/RTO numbers assumed.
+  end note

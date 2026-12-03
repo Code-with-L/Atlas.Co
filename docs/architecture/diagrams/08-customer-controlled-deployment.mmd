@@ -1,0 +1,35 @@
+flowchart TB
+  subgraph CustomerEnv[Customer-controlled environment - future, not first release]
+    subgraph Edge[Customer edge]
+      CLB[Internal load balancer / TLS]
+    end
+    APP2[Application role - same versioned release]
+    WRK2[Worker role - same versioned release]
+    DB2[(Customer-operated relational store)]
+    Q2[(Customer-operated durable transport)]
+    BLOB2[(Customer-operated object storage)]
+    KMS[(Customer-managed keys / secrets)]
+    OBS2[Customer-chosen telemetry backend]
+  end
+
+  U2[Customer users] --> CLB --> APP2
+  APP2 --> DB2
+  APP2 --> Q2
+  APP2 --> BLOB2
+  APP2 --> KMS
+  WRK2 --> Q2
+  WRK2 --> DB2
+  WRK2 --> BLOB2
+  WRK2 --> KMS
+  APP2 --> IDP2[(Customer IdP / enterprise SSO)]
+  WRK2 --> LLM2[(Customer-approved model provider or local model)]
+  WRK2 --> INT2[(Customer internal systems)]
+  APP2 --> OBS2
+  WRK2 --> OBS2
+
+  note right of CustomerEnv
+    Same core, configuration and infrastructure adapters.
+    No separate product codebase.
+    Full self-hosting NOT in first-release scope.
+    Upgrade, backup and key ownership are future capabilities.
+  end note

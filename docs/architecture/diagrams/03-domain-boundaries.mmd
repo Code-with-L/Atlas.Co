@@ -1,0 +1,56 @@
+flowchart TB
+  subgraph M1[Platform Core module]
+    M1a[Tenants, organisations, workspaces]
+    M1b[Users, teams, roles, memberships]
+    M1c[Service / agent / integration identities]
+  end
+  subgraph M2[Data Foundation module]
+    M2a[Object & attribute definitions]
+    M2b[Typed records, associations, lists]
+    M2c[Repository & query interface]
+  end
+  subgraph M3[CRM & Sales module]
+    M3a[Companies, contacts, leads]
+    M3b[Opportunities, pipelines]
+  end
+  subgraph M4[Work Management module]
+    M4a[Activities, tasks]
+  end
+  subgraph M5[Workflow module]
+    M5a[Definitions, versions, instances]
+    M5b[Triggers, approvals, retries, history]
+  end
+  subgraph M6[Intelligence module]
+    M6a[Agent registry, lifecycle]
+    M6b[Orchestration, context, tools]
+    M6c[Provider adapters]
+  end
+  subgraph M7[Integration module]
+    M7a[Connectors, webhooks, notifications]
+  end
+  subgraph M8[Governance module]
+    M8a[Audit, policy, quotas, observability]
+  end
+  subgraph M9[Experience module]
+    M9a[Web SPA, design system, views]
+  end
+
+  M1 --> M2
+  M3 --> M2
+  M4 --> M2
+  M5 --> M2
+  M6 --> M2
+  M6 --> M5
+  M7 --> M2
+  M9 --> M1
+  M9 --> M3
+  M9 --> M4
+  M3 --> M8
+  M4 --> M8
+  M5 --> M8
+  M6 --> M8
+
+  note right of M2
+    Only module allowed direct
+    access to storage repositories
+  end note

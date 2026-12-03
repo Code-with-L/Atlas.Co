@@ -1,0 +1,28 @@
+flowchart LR
+  U[Organisation members<br/>admins, sales, support] --> W[Web SPA<br/>first and only first-release client]
+  F[Future desktop client<br/>not in first release] -.reuses APIs.-> API
+  W --> API[Versioned REST API boundary]
+
+  subgraph ATLAS[ATLAS platform trust boundary]
+    API --> TG[Trust gateway<br/>authN + authZ + tenant context]
+    TG --> CORE[Platform core, data foundation<br/>CRM, work management, workflow, agents]
+    CORE --> OPS[Audit, execution history, observability]
+  end
+
+  TG --> IDP[(External OIDC identity provider)]
+  CORE --> MP[(AI model providers<br/>swappable adapters)]
+  CORE --> EXT[(External integrations<br/>email, calendars, connectors)]
+  CORE --> STORE[(Portable storage<br/>relational, queue, blob, secrets)]
+
+  subgraph DEPLOY[Deployment environments]
+    SAAS[SaaS environment<br/>first release]
+    CUST[Customer-controlled environment<br/>future, not first release]
+  end
+
+  ATLAS --> SAAS
+  ATLAS -.same artefact, adapters.-> CUST
+
+  classDef ext fill:#F5F5F5,stroke:#E5E5E5;
+  classDef core fill:#FFFFFF,stroke:#001E5B;
+  class IDP,MP,EXT,STORE ext;
+  class API,TG,CORE,OPS core;

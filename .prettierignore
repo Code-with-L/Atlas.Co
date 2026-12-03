@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+validation/
+docs/
+ATLAS_Research_Review_Package.docx
+ATLAS_Research_Review_Package.pdf
+package-lock.json

@@ -1,0 +1,28 @@
+sequenceDiagram
+  actor U as User / Agent / Integration
+  participant API as API boundary
+  participant IDP as External IdP
+  participant TG as Trust gateway
+  participant POL as Policy engine
+  participant MOD as Domain module
+  participant AUD as Durable audit
+
+  U->>API: Request + token + tenant context
+  API->>IDP: Validate human token / resolve principal
+  IDP-->>API: Identity claims or service principal
+  API->>TG: Resolve principal, tenant, workspace, request ID
+  TG->>POL: Evaluate org→app→object→record→field→action→tool
+  POL-->>TG: ALLOW / DENY
+  alt DENY
+    TG-->>API: Deny + opaque correlation reference
+    API->>AUD: Protected decision detail + reference
+    API-->>U: 403 with opaque reference only (no policy structure)
+  else ALLOW
+    TG-->>API: Scoped decision<br/>(principal, tenant, operation, resource scope, purpose, expiry)
+    API->>MOD: Command + scoped decision
+    MOD->>MOD: Validate decision integrity/expiry/scope<br/>fresh decision if out of scope
+    MOD->>MOD: Tenant-scoped repository query
+    MOD->>AUD: Append mutation + decision reference
+    MOD-->>U: Response
+  end
+  Note over TG,MOD: Internal calls are not implicitly trusted.<br/>Async work revalidates authorization at execution time.
