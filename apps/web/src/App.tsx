@@ -1,5 +1,14 @@
-import { useEffect, useState, type JSX } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { useEffect, useState, type JSX, type ReactNode } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, useAuth } from './auth-context.js';
+import {
+  AccessDeniedPage,
+  CallbackPage,
+  ContextPage,
+  OrganizationRegistrationPage,
+  SignInPage,
+  WorkspaceContextPage,
+} from './pages.js';
 import { APP_ROUTES } from './routes.js';
 
 type ApiStatus = 'checking' | 'online' | 'offline';
@@ -67,17 +76,77 @@ export function FoundationPage(): JSX.Element {
             No organisation, tenant, CRM, task, agent, workflow or dashboard data is present in this
             phase.
           </p>
+          <div className="button-row">
+            <a className="button button-primary" href={APP_ROUTES.signIn}>
+              Sign in
+            </a>
+          </div>
         </section>
       </main>
     </div>
   );
 }
 
+function RequireAuth({ children }: { children: ReactNode }): JSX.Element {
+  const { status } = useAuth();
+  if (status === 'loading') {
+    return (
+      <div className="auth-layout">
+        <section className="foundation-card" aria-live="polite">
+          <h1 className="page-title">Checking your session</h1>
+          <p className="page-note">Verifying your organisation and workspace access…</p>
+        </section>
+      </div>
+    );
+  }
+  if (status === 'anonymous') {
+    return <Navigate to={`${APP_ROUTES.signIn}?expired=1`} replace />;
+  }
+  return <>{children}</>;
+}
+
 export function App(): JSX.Element {
   return (
-    <Routes>
-      <Route path={APP_ROUTES.foundation} element={<FoundationPage />} />
-      <Route path="*" element={<FoundationPage />} />
-    </Routes>
+    <AuthProvider>
+      <Routes>
+        <Route path={APP_ROUTES.foundation} element={<FoundationPage />} />
+        <Route path={APP_ROUTES.signIn} element={<SignInPage />} />
+        <Route path={APP_ROUTES.callback} element={<CallbackPage />} />
+        <Route path={APP_ROUTES.accessDenied} element={<AccessDeniedPage />} />
+        <Route
+          path={APP_ROUTES.organizationOnboarding}
+          element={
+            <RequireAuth>
+              <OrganizationRegistrationPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path={APP_ROUTES.workspaces}
+          element={
+            <RequireAuth>
+              <WorkspaceContextPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path={APP_ROUTES.context}
+          element={
+            <RequireAuth>
+              <ContextPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path={APP_ROUTES.account}
+          element={
+            <RequireAuth>
+              <ContextPage />
+            </RequireAuth>
+          }
+        />
+        <Route path="*" element={<FoundationPage />} />
+      </Routes>
+    </AuthProvider>
   );
 }

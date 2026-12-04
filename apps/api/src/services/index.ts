@@ -1,0 +1,35 @@
+import type { Config } from '../config.js';
+import { TrustGateway } from '../authorization/gateway.js';
+import { Database } from '../db/database.js';
+import { AuthService } from './auth-service.js';
+import {
+  AuditService,
+  MembershipService,
+  OrganizationService,
+  WorkspaceService,
+} from './tenant-services.js';
+
+export interface Services {
+  database?: Database;
+  gateway?: TrustGateway;
+  auth?: AuthService;
+  organizations?: OrganizationService;
+  workspaces?: WorkspaceService;
+  memberships?: MembershipService;
+  audit?: AuditService;
+}
+
+export function createServices(config: Config): Services {
+  if (!config.DATABASE_URL) return {};
+  const database = new Database(config.DATABASE_URL);
+  const gateway = new TrustGateway(database);
+  return {
+    database,
+    gateway,
+    auth: new AuthService(config, database),
+    organizations: new OrganizationService(database, gateway),
+    workspaces: new WorkspaceService(database, gateway),
+    memberships: new MembershipService(database, gateway),
+    audit: new AuditService(database, gateway),
+  };
+}

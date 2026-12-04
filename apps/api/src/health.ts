@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import type { Config } from './config.js';
+import type { Database } from './db/database.js';
 
 interface ReadinessCheck {
   name: string;
@@ -8,7 +9,7 @@ interface ReadinessCheck {
   detail: string;
 }
 
-export function createHealthRouter(config: Config): Router {
+export function createHealthRouter(config: Config, database?: Database): Router {
   const router = Router();
   const startedAt = Date.now();
 
@@ -21,7 +22,34 @@ export function createHealthRouter(config: Config): Router {
     });
   });
 
-  router.get('/ready', (_req, res) => {
+  router.get('/ready', async (_req, res) => {
+    let databaseCheck: ReadinessCheck;
+    if (!database) {
+      databaseCheck = {
+        name: 'database',
+        status: 'not_configured',
+        required: false,
+        detail: 'No application database is configured.',
+      };
+    } else {
+      try {
+        await database.ping();
+        databaseCheck = {
+          name: 'database',
+          status: 'ok',
+          required: true,
+          detail: 'Database connection is available.',
+        };
+      } catch {
+        databaseCheck = {
+          name: 'database',
+          status: 'unavailable',
+          required: true,
+          detail: 'Database connection is unavailable.',
+        };
+      }
+    }
+
     const checks: ReadinessCheck[] = [
       {
         name: 'configuration',
@@ -29,12 +57,7 @@ export function createHealthRouter(config: Config): Router {
         required: true,
         detail: 'Environment configuration is valid.',
       },
-      {
-        name: 'database',
-        status: 'not_configured',
-        required: false,
-        detail: 'No application database is required by the D.1 foundation.',
-      },
+      databaseCheck,
     ];
     const ready = checks.every((check) => !check.required || check.status === 'ok');
 

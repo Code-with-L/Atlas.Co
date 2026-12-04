@@ -1,0 +1,510 @@
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import test from 'node:test';
+import pg from 'pg';
+import { pino } from 'pino';
+import { createApp } from './app.js';
+import { loadConfig } from './config.js';
+import { Database } from './db/database.js';
+import { verifyOidcToken } from './identity/oidc.js';
+import { createServices } from './services/index.js';
+import { startMockOidc, type MockOidc } from './testing/mock-oidc.js';
+import { startTestDatabase, type TestDatabase } from './testing/harness.js';
+
+let oidc: MockOidc;
+let database: TestDatabase;
+let server: Server;
+let baseUrl: string;
+let config: ReturnType<typeof loadConfig>;
+
+function jar() {
+  const cookies = new Map<string, string>();
+  return {
+    header: () => [...cookies].map(([key, value]) => `${key}=${value}`).join('; '),
+    apply: (response: Response) => {
+      for (const cookie of response.headers.getSetCookie()) {
+        const pair = cookie.split(';')[0] ?? '';
+        const index = pair.indexOf('=');
+        if (index < 0) continue;
+        const key = pair.slice(0, index);
+        const value = pair.slice(index + 1);
+        if (value) cookies.set(key, value);
+        else cookies.delete(key);
+      }
+    },
+  };
+}
+
+interface RequestOptions {
+  cookies?: ReturnType<typeof jar>;
+  body?: unknown;
+  headers?: Record<string, string>;
+}
+
+async function request(method: string, path: string, options: RequestOptions = {}) {
+  const init: RequestInit = {
+    method,
+    headers: {
+      ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...(options.cookies ? { cookie: options.cookies.header() } : {}),
+      ...options.headers,
+    },
+  };
+  if (options.body !== undefined) init.body = JSON.stringify(options.body);
+  const response = await fetch(`${baseUrl}${path}`, init);
+  const text = await response.text();
+  let body: Record<string, unknown>;
+  try {
+    body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    body = { raw: text };
+  }
+  options.cookies?.apply(response);
+  return { status: response.status, body, response };
+}
+
+async function signIn(code = 'valid-code') {
+  const cookies = jar();
+  const login = await request('GET', '/v1/auth/login', { cookies });
+  assert.equal(login.status, 200, JSON.stringify(login.body));
+  const authorizeUrl = new URL(login.body.authorizeUrl as string);
+  const state = authorizeUrl.searchParams.get('state');
+  assert.ok(state);
+  const callback = await request('GET', `/v1/auth/callback?code=${code}&state=${state}`, {
+    cookies,
+  });
+  assert.equal(callback.status, 200, JSON.stringify(callback.body));
+  return { cookies, context: callback.body };
+}
+
+test.before(async () => {
+  oidc = await startMockOidc();
+  database = await startTestDatabase();
+  config = loadConfig({
+    NODE_ENV: 'test',
+    LOG_LEVEL: 'silent',
+    DATABASE_URL: database.appUrl,
+    OIDC_ISSUER: oidc.issuer,
+    OIDC_AUDIENCE: oidc.audience,
+    OIDC_JWKS_URL: `${oidc.issuer}/jwks`,
+    OIDC_CLIENT_ID: 'atlas-test-client',
+    OIDC_REDIRECT_URI: 'http://127.0.0.1:5173/auth/callback',
+    OIDC_JWKS_JSON: oidc.jwksJson,
+  });
+  const services = createServices(config);
+  const app = createApp(config, pino({ level: 'silent' }), services);
+  server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  baseUrl = `http://127.0.0.1:${address.port}`;
+});
+
+test.after(async () => {
+  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (database) await database.close();
+  if (oidc) await oidc.close();
+});
+
+test('unauthenticated requests cannot access protected endpoints', async () => {
+  const response = await request('GET', '/v1/organizations');
+  assert.equal(response.status, 401);
+  assert.equal(response.body.error, 'unauthorized');
+  assert.ok(!JSON.stringify(response.body).includes('membership'));
+});
+
+test('invalid, expired and incorrectly issued credentials are rejected', async () => {
+  await assert.rejects(async () =>
+    verifyOidcToken(await oidc.issueToken({ expiresInSeconds: -60 }), config),
+  );
+  await assert.rejects(async () =>
+    verifyOidcToken(await oidc.issueToken({ issuer: 'https://evil.example' }), config),
+  );
+  await assert.rejects(async () =>
+    verifyOidcToken(await oidc.issueToken({ audience: 'other-client' }), config),
+  );
+  await assert.rejects(() => verifyOidcToken('not-a-jwt', config));
+
+  const cookies = jar();
+  const login = await request('GET', '/v1/auth/login', { cookies });
+  const state = new URL(login.body.authorizeUrl as string).searchParams.get('state');
+  const callback = await request('GET', `/v1/auth/callback?code=invalid&state=${state}`, {
+    cookies,
+  });
+  assert.equal(callback.status, 401);
+  assert.equal(callback.body.error, 'invalid_credentials');
+  assert.ok(!JSON.stringify(callback.body).toLowerCase().includes('jwt'));
+});
+
+test('organisation creation establishes owner, workspace and audit evidence', async () => {
+  const user = await signIn();
+  assert.equal(user.context.hasOrganization, false);
+  const created = await request('POST', '/v1/organizations', {
+    cookies: user.cookies,
+    body: { name: 'Acme Test Org' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const organization = created.body.organization as { id: string };
+  const workspace = created.body.workspace as { id: string };
+  assert.ok(organization.id && workspace.id);
+
+  const audit = await request('GET', `/v1/organizations/${organization.id}/audit`, {
+    cookies: user.cookies,
+    headers: { 'x-atlas-organization': organization.id },
+  });
+  assert.equal(audit.status, 200, JSON.stringify(audit.body));
+  const actions = (audit.body.events as Array<{ action: string }>).map((event) => event.action);
+  assert.ok(actions.includes('organization.create'));
+  assert.ok(actions.includes('workspace.create'));
+  assert.ok(actions.includes('auth.signed_in'));
+});
+
+let organizationId = '';
+let workspaceId = '';
+let ownerCookies: ReturnType<typeof jar>;
+
+test('authenticated non-member cannot access an organisation or change tenant IDs', async () => {
+  const owner = await signIn();
+  ownerCookies = owner.cookies;
+  const created = await request('POST', '/v1/organizations', {
+    cookies: owner.cookies,
+    body: { name: 'Boundary Org' },
+  });
+  organizationId = (created.body.organization as { id: string }).id;
+  workspaceId = (created.body.workspace as { id: string }).id;
+
+  const intruder = await signIn('valid-code-user2');
+  assert.equal(intruder.context.hasOrganization, false);
+  const crossOrg = await request('GET', `/v1/organizations/${organizationId}`, {
+    cookies: intruder.cookies,
+    headers: { 'x-atlas-organization': organizationId },
+  });
+  assert.equal(crossOrg.status, 403);
+  assert.ok(crossOrg.body.reference);
+  assert.ok(!JSON.stringify(crossOrg.body).includes('Boundary Org'));
+
+  const changedId = await request('GET', '/v1/organizations/00000000-0000-0000-0000-000000000001', {
+    cookies: owner.cookies,
+    headers: { 'x-atlas-organization': organizationId },
+  });
+  assert.equal(changedId.status, 403);
+
+  const randomTenant = await request('GET', `/v1/organizations/${organizationId}`, {
+    cookies: owner.cookies,
+    headers: { 'x-atlas-organization': '11111111-1111-4111-8111-111111111111' },
+  });
+  assert.equal(randomTenant.status, 403);
+});
+
+test('workspace boundaries, explicit deny and last-owner invariants hold', async () => {
+  const second = await request('POST', `/v1/organizations/${organizationId}/workspaces`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+    body: { name: 'Second Workspace' },
+  });
+  assert.equal(second.status, 201, JSON.stringify(second.body));
+  const secondWorkspace = second.body as { id: string };
+
+  // A member of the organisation with no membership in the second workspace.
+  const client = new pg.Client({ connectionString: database.ownerUrl });
+  await client.connect();
+  const userResult = await client.query<{ id: string }>(
+    `SELECT id FROM atlas_user WHERE subject = 'test-user-2'`,
+  );
+  const userId = userResult.rows[0]?.id;
+  assert.ok(userId);
+  await client.query(
+    `INSERT INTO organization_membership (organization_id, user_id, role) VALUES ($1, $2, 'member')`,
+    [organizationId, userId],
+  );
+  await client.query(
+    `INSERT INTO workspace_membership (organization_id, workspace_id, user_id, role)
+     VALUES ($1, $2, $3, 'member')`,
+    [organizationId, workspaceId, userId],
+  );
+  await client.end();
+
+  const member = await signIn('valid-code-user2');
+  const allowed = await request('GET', `/v1/workspaces/${workspaceId}`, {
+    cookies: member.cookies,
+    headers: { 'x-atlas-organization': organizationId, 'x-atlas-workspace': workspaceId },
+  });
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+
+  const crossWorkspace = await request('GET', `/v1/workspaces/${secondWorkspace.id}`, {
+    cookies: member.cookies,
+    headers: { 'x-atlas-organization': organizationId, 'x-atlas-workspace': secondWorkspace.id },
+  });
+  assert.equal(crossWorkspace.status, 403);
+  assert.ok(!JSON.stringify(crossWorkspace.body).includes('Second Workspace'));
+
+  const deny = await request('POST', `/v1/organizations/${organizationId}/denies`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+    body: { action: 'workspace.update', reasonCode: 'test_policy' },
+  });
+  assert.equal(deny.status, 201, JSON.stringify(deny.body));
+  const deniedUpdate = await request('PATCH', `/v1/workspaces/${workspaceId}`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId, 'x-atlas-workspace': workspaceId },
+    body: { name: 'Should Not Change' },
+  });
+  assert.equal(deniedUpdate.status, 403);
+  assert.ok(deniedUpdate.body.reference);
+  assert.ok(!JSON.stringify(deniedUpdate.body).includes('test_policy'));
+
+  const lastOwner = await request(
+    'PATCH',
+    `/v1/organizations/${organizationId}/memberships/${(await request('GET', '/v1/auth/me', { cookies: ownerCookies })).body.userId}`,
+    {
+      cookies: ownerCookies,
+      headers: { 'x-atlas-organization': organizationId },
+      body: { status: 'revoked' },
+    },
+  );
+  assert.equal(lastOwner.status, 409);
+});
+
+test('revoked membership blocks subsequent requests', async () => {
+  const client = new pg.Client({ connectionString: database.ownerUrl });
+  await client.connect();
+  const user = await client.query<{ id: string }>(
+    `SELECT id FROM atlas_user WHERE subject = 'test-user-2'`,
+  );
+  const userId = user.rows[0]?.id;
+  assert.ok(userId);
+  await client.end();
+
+  const member = await signIn('valid-code-user2');
+  const before = await request('GET', `/v1/organizations/${organizationId}`, {
+    cookies: member.cookies,
+    headers: { 'x-atlas-organization': organizationId },
+  });
+  assert.equal(before.status, 200);
+
+  const revoke = await request(
+    'PATCH',
+    `/v1/organizations/${organizationId}/memberships/${userId}`,
+    {
+      cookies: ownerCookies,
+      headers: { 'x-atlas-organization': organizationId },
+      body: { status: 'revoked' },
+    },
+  );
+  assert.equal(revoke.status, 200, JSON.stringify(revoke.body));
+
+  const after = await request('GET', `/v1/organizations/${organizationId}`, {
+    cookies: member.cookies,
+    headers: { 'x-atlas-organization': organizationId },
+  });
+  assert.equal(after.status, 403);
+});
+
+test('database enforces tenant integrity, RLS, uniqueness and append-only audit', async () => {
+  const app = new pg.Client({ connectionString: database.appUrl });
+  await app.connect();
+
+  async function inTenant<T>(tenantId: string | null, fn: () => Promise<T>): Promise<T> {
+    await app.query('BEGIN');
+    try {
+      await app.query(`SELECT set_config('app.actor_id',$1,true)`, [
+        '00000000-0000-0000-0000-000000000000',
+      ]);
+      await app.query(`SELECT set_config('app.tenant_id',$1,true)`, [tenantId ?? '']);
+      const result = await fn();
+      await app.query('COMMIT');
+      return result;
+    } catch (error) {
+      await app.query('ROLLBACK');
+      throw error;
+    }
+  }
+
+  const creator = (
+    await app.query<{ id: string }>(`SELECT id FROM atlas_user WHERE subject = 'test-user'`)
+  ).rows[0]?.id;
+  assert.ok(creator);
+
+  const orgA = '22222222-2222-4222-8222-222222222222';
+  const orgB = '33333333-3333-4333-8333-333333333333';
+  await inTenant(null, async () => {
+    await app.query(
+      `INSERT INTO organization (id, name, slug, created_by) VALUES ($1,'A','org-a',$2)`,
+      [orgA, creator],
+    );
+    await app.query(
+      `INSERT INTO organization (id, name, slug, created_by) VALUES ($1,'B','org-b',$2)`,
+      [orgB, creator],
+    );
+  });
+  await inTenant(orgA, async () => {
+    await app.query(
+      `INSERT INTO organization_membership (organization_id, user_id, role) VALUES ($1,$2,'owner')`,
+      [orgA, creator],
+    );
+  });
+  await inTenant(orgB, async () => {
+    await app.query(
+      `INSERT INTO organization_membership (organization_id, user_id, role) VALUES ($1,$2,'owner')`,
+      [orgB, creator],
+    );
+  });
+
+  await inTenant(orgA, () =>
+    app.query(
+      `INSERT INTO workspace (id, organization_id, name, slug, created_by)
+       VALUES ('44444444-4444-4444-8444-444444444444',$1,'Workspace A','shared-slug',$2)`,
+      [orgA, creator],
+    ),
+  );
+  await inTenant(orgB, () =>
+    app.query(
+      `INSERT INTO workspace (id, organization_id, name, slug, created_by)
+       VALUES ('55555555-5555-4555-8555-555555555555',$1,'Workspace B','shared-slug',$2)`,
+      [orgB, creator],
+    ),
+  );
+
+  // Composite uniqueness: identical slug is allowed across tenants but not within one tenant.
+  await inTenant(orgA, async () => {
+    await assert.rejects(
+      () =>
+        app.query(
+          `INSERT INTO workspace (organization_id, name, slug, created_by) VALUES ($1,'Dup','shared-slug',$2)`,
+          [orgA, creator],
+        ),
+      (error: unknown) => (error as { code?: string }).code === '23505',
+    );
+  });
+
+  // Cross-tenant foreign key is rejected by the composite (organization_id, workspace_id) FK.
+  await inTenant(orgB, async () => {
+    await assert.rejects(
+      () =>
+        app.query(
+          `INSERT INTO workspace_membership (organization_id, workspace_id, user_id, role)
+           VALUES ($1,'44444444-4444-4444-8444-444444444444',$2,'member')`,
+          [orgB, creator],
+        ),
+      (error: unknown) => (error as { code?: string }).code === '23503',
+    );
+  });
+
+  // Missing and mismatched transaction tenant context cannot expose another tenant's rows.
+  await inTenant(null, async () => {
+    assert.equal((await app.query(`SELECT id FROM workspace`)).rowCount, 0);
+  });
+  await inTenant(orgB, async () => {
+    const rows = await app.query<{ organization_id: string }>(
+      `SELECT organization_id FROM workspace`,
+    );
+    assert.deepEqual(
+      rows.rows.map((row) => row.organization_id),
+      [orgB],
+    );
+  });
+
+  // Append-only audit: the runtime role cannot update or delete evidence.
+  await assert.rejects(
+    () => app.query(`UPDATE audit_event SET action = 'tampered'`),
+    (error: unknown) => (error as { code?: string }).code === '42501',
+  );
+  await assert.rejects(
+    () => app.query(`DELETE FROM audit_event`),
+    (error: unknown) => (error as { code?: string }).code === '42501',
+  );
+  await app.end();
+});
+
+test('pooled connections do not leak tenant context', async () => {
+  const pool = new pg.Pool({ connectionString: database.appUrl, max: 1 });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.tenant_id',$1,true)`, [
+      '66666666-6666-4666-8666-666666666666',
+    ]);
+    await client.query('COMMIT');
+  } finally {
+    client.release();
+  }
+  const reused = await pool.connect();
+  try {
+    const setting = await reused.query<{ setting: string | null }>(
+      `SELECT nullif(current_setting('app.tenant_id', true), '') AS setting`,
+    );
+    assert.equal(setting.rows[0]?.setting ?? '', '');
+    const rows = await reused.query(`SELECT id FROM workspace`);
+    assert.equal(rows.rowCount, 0);
+  } finally {
+    reused.release();
+  }
+  await pool.end();
+});
+
+test('concurrent membership changes preserve the last-owner invariant', async () => {
+  const client = new pg.Client({ connectionString: database.ownerUrl });
+  await client.connect();
+  const secondUser = await client.query<{ id: string }>(
+    `SELECT id FROM atlas_user WHERE subject = 'test-user-2'`,
+  );
+  const secondId = secondUser.rows[0]?.id;
+  assert.ok(secondId);
+  await client.query(
+    `UPDATE organization_membership SET role = 'owner', status = 'active'
+     WHERE organization_id = $1 AND user_id = $2`,
+    [organizationId, secondId],
+  );
+  await client.query(
+    `UPDATE workspace_membership SET status = 'active'
+     WHERE organization_id = $1 AND user_id = $2`,
+    [organizationId, secondId],
+  );
+  await client.end();
+
+  const first = await request('GET', '/v1/auth/me', { cookies: ownerCookies });
+  const ownerId = first.body.userId as string;
+  const results = await Promise.all([
+    request('PATCH', `/v1/organizations/${organizationId}/memberships/${ownerId}`, {
+      cookies: ownerCookies,
+      headers: { 'x-atlas-organization': organizationId },
+      body: { role: 'member' },
+    }),
+    request('PATCH', `/v1/organizations/${organizationId}/memberships/${secondId}`, {
+      cookies: ownerCookies,
+      headers: { 'x-atlas-organization': organizationId },
+      body: { role: 'member' },
+    }),
+  ]);
+  const statuses = results.map((result) => result.status).sort();
+  assert.deepEqual(statuses, [200, 409]);
+
+  const verify = new pg.Client({ connectionString: database.ownerUrl });
+  await verify.connect();
+  const owners = await verify.query<{ count: string }>(
+    `SELECT count(*)::text AS count FROM organization_membership
+     WHERE organization_id = $1 AND role = 'owner' AND status = 'active'`,
+    [organizationId],
+  );
+  assert.equal(Number(owners.rows[0]?.count), 1);
+  await verify.end();
+});
+
+test('database is non-privileged and RLS is forced', async () => {
+  const verify = new Database(database.appUrl);
+  await verify.withActor(
+    { actorId: '00000000-0000-0000-0000-000000000000', correlationId: 'check' },
+    async (client) => {
+      const role = await client.query<{ usesuper: boolean; rolbypassrls: boolean }>(
+        `SELECT usesuper, rolbypassrls FROM pg_user WHERE usename = current_user`,
+      );
+      assert.equal(role.rows[0]?.usesuper, false);
+      assert.equal(role.rows[0]?.rolbypassrls, false);
+      const policies = await client.query<{ tablename: string }>(
+        `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND rowsecurity ORDER BY tablename`,
+      );
+      assert.ok(policies.rows.length >= 4);
+    },
+  );
+  await verify.close();
+});

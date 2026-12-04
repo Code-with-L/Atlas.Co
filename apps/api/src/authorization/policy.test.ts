@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { evaluate, type DenyRule } from './policy.js';
+
+const deny = (rule: Partial<DenyRule> & { action: string }): DenyRule => ({
+  workspace_id: null,
+  user_id: null,
+  reason_code: 'test_deny',
+  ...rule,
+});
+
+test('owner role grants D.2 actions', () => {
+  const result = evaluate('owner', undefined, 'user-1', 'membership.manage', []);
+  assert.equal(result.allowed, true);
+  assert.equal(result.reason, 'granted');
+});
+
+test('member role does not grant administrative actions', () => {
+  const result = evaluate('member', undefined, 'user-1', 'membership.manage', []);
+  assert.equal(result.allowed, false);
+  assert.equal(result.reason, 'no_grant');
+});
+
+test('explicit deny overrides an owner grant', () => {
+  const result = evaluate('owner', undefined, 'user-1', 'workspace.update', [
+    deny({ action: 'workspace.update' }),
+  ]);
+  assert.equal(result.allowed, false);
+  assert.equal(result.reason, 'explicit_deny');
+});
+
+test('user-scoped deny applies only to the named user', () => {
+  const rules = [deny({ action: 'workspace.create', user_id: 'user-1' })];
+  assert.equal(evaluate('owner', undefined, 'user-1', 'workspace.create', rules).allowed, false);
+  assert.equal(evaluate('owner', undefined, 'user-2', 'workspace.create', rules).allowed, true);
+});
+
+test('workspace-scoped deny applies only in that workspace', () => {
+  const rules = [deny({ action: 'workspace.update', workspace_id: 'ws-a' })];
+  assert.equal(
+    evaluate('owner', 'admin', 'user-1', 'workspace.update', rules, 'ws-a').allowed,
+    false,
+  );
+  assert.equal(
+    evaluate('owner', 'admin', 'user-1', 'workspace.update', rules, 'ws-b').allowed,
+    true,
+  );
+});
+
+test('workspace membership does not widen organisation permissions', () => {
+  const result = evaluate('member', 'admin', 'user-1', 'policy.manage', [], 'ws-a');
+  assert.equal(result.allowed, false);
+});

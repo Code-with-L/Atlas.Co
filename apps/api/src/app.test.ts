@@ -3,15 +3,9 @@ import { createServer, type Server } from 'node:http';
 import test from 'node:test';
 import { pino } from 'pino';
 import { createApp } from './app.js';
-import type { Config } from './config.js';
+import { loadConfig } from './config.js';
 
-const config: Config = {
-  NODE_ENV: 'test',
-  HOST: '127.0.0.1',
-  PORT: 0,
-  LOG_LEVEL: 'silent',
-  API_VERSION: 'v1',
-};
+const config = loadConfig({ NODE_ENV: 'test', LOG_LEVEL: 'silent' });
 
 let server: Server;
 let baseUrl: string;

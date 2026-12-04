@@ -3,11 +3,15 @@ import type { Logger } from 'pino';
 import type { Config } from './config.js';
 import { createHealthRouter } from './health.js';
 import { correlationMiddleware, getCorrelationId } from './http/correlation.js';
+import { createPrincipalMiddleware } from './http/auth.js';
 import { createErrorHandler, createNotFoundHandler } from './http/errors.js';
+import { createScopeMiddleware } from './http/scope.js';
 import { createV1Router } from './routes.js';
+import { createServices, type Services } from './services/index.js';
 
-export function createApp(config: Config, logger: Logger): Express {
+export function createApp(config: Config, logger: Logger, services?: Services): Express {
   const app = express();
+  const resolved = services ?? createServices(config);
 
   app.disable('x-powered-by');
   app.use(correlationMiddleware);
@@ -28,6 +32,7 @@ export function createApp(config: Config, logger: Logger): Express {
           method: req.method,
           path: req.originalUrl,
           status: res.statusCode,
+          tenantId: res.locals.scope?.organizationId ?? null,
         },
         'Request completed',
       );
@@ -36,8 +41,10 @@ export function createApp(config: Config, logger: Logger): Express {
   });
 
   app.use(express.json());
-  app.use('/health', createHealthRouter(config));
-  app.use('/v1', createV1Router());
+  app.use(createPrincipalMiddleware(config, resolved.database));
+  app.use('/health', createHealthRouter(config, resolved.database));
+  if (resolved.gateway) app.use(createScopeMiddleware(resolved.gateway));
+  app.use('/v1', createV1Router(config, resolved));
   app.use(createNotFoundHandler());
   app.use(createErrorHandler(logger));
 

@@ -1,5 +1,12 @@
 export const APP_ROUTES = {
   foundation: '/',
+  signIn: '/signin',
+  callback: '/auth/callback',
+  organizationOnboarding: '/onboarding/organization',
+  workspaces: '/workspaces',
+  context: '/context',
+  account: '/account',
+  accessDenied: '/access/denied',
   dashboard: '/dashboard',
   crm: '/crm',
   pipelines: '/pipelines',

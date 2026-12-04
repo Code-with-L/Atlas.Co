@@ -933,6 +933,7 @@ This plan authorises planning only. No application implementation is authorised 
 | ----- | ------ | -------- |
 | D.0 Pre-implementation closure | **COMPLETE** under explicit product-lead authorisation. Decisions recorded in `docs/product/D0_D1_IMPLEMENTATION_REPORT.md`. | `README.md`, root `package.json`, app manifests, lockfile, `.gitignore`, formatter/lint configuration. |
 | D.1 Repository and application foundation | **COMPLETE** under explicit product-lead authorisation. No business capability implemented. | `apps/api`, `apps/web`, verification evidence in `docs/product/D0_D1_IMPLEMENTATION_REPORT.md`. |
-| D.2+ | **NOT STARTED** and not authorised by this phase. | No identity, tenancy, CRM, task, dashboard, agent or workflow implementation exists. |
+| D.2 Identity, organisation and tenant foundation | **IMPLEMENTED** under explicit product-lead authorisation. OIDC provider decision recorded in `AD-11A_OIDC_PROVIDER_DECISION.md`; migration runner selected as `node-pg-migrate`. Database integration suite authored but not executed in this environment — see `docs/product/D2_IMPLEMENTATION_REPORT.md`. | `apps/api/src/identity`, `apps/api/src/authorization`, `apps/api/src/tenancy`, `apps/api/migrations`, `apps/web/src/pages.tsx`; non-database checks PASS. |
+| D.3+ | **NOT STARTED** and not authorised by this phase. | No shared design-system phase, CRM, task, dashboard, agent or workflow implementation exists. |
 
 This progress entry records execution status only. It does not change the approved roadmap, requirements, priorities, architecture or product scope.

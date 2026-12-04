@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { formatConfigError, loadConfig } from './config.js';
 import { z } from 'zod';
 import { createLogger } from './logger.js';
+import { createServices } from './services/index.js';
 
 async function main(): Promise<void> {
   let config;
@@ -16,7 +17,8 @@ async function main(): Promise<void> {
   }
 
   const logger = createLogger(config);
-  const app = createApp(config, logger);
+  const services = createServices(config);
+  const app = createApp(config, logger, services);
   const server = createServer(app);
 
   server.on('error', (error) => {
@@ -43,7 +45,8 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     logger.info({ signal }, 'Shutdown requested');
-    server.close(() => {
+    server.close(async () => {
+      if (services.database) await services.database.close();
       logger.info('ATLAS API stopped');
       process.exitCode = 0;
     });

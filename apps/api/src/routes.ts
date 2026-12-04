@@ -1,7 +1,11 @@
 import { Router } from 'express';
+import type { Config } from './config.js';
 import { openApiDocument } from './openapi.js';
+import { createAuthRouter } from './routes/auth.js';
+import { createTenancyRouter } from './routes/tenancy.js';
+import type { Services } from './services/index.js';
 
-export function createV1Router(): Router {
+export function createV1Router(config: Config, services: Services = {}): Router {
   const router = Router();
 
   router.get('/', (_req, res) => {
@@ -18,6 +22,18 @@ export function createV1Router(): Router {
       .type('application/json')
       .send(JSON.stringify(openApiDocument, null, 2));
   });
+
+  router.use('/auth', createAuthRouter(config, services.auth));
+  router.use(
+    '/',
+    createTenancyRouter({
+      organizations: services.organizations,
+      workspaces: services.workspaces,
+      memberships: services.memberships,
+      audit: services.audit,
+      gateway: services.gateway,
+    }),
+  );
 
   return router;
 }
