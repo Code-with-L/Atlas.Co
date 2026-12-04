@@ -11,6 +11,11 @@ import {
   listDenies,
 } from '../tenancy/repository.js';
 
+const WORKSPACE_SPECIFIC_ACTIONS: ReadonlySet<Action> = new Set<Action>([
+  'workspace.update',
+  'workspace.select',
+]);
+
 export interface Scope {
   organizationId?: string;
   workspaceId?: string;
@@ -99,7 +104,11 @@ export class TrustGateway {
 
     if (!scope.organizationId) throw forbidden(correlationId);
     if (!isUuid(scope.organizationId)) throw forbidden(correlationId);
-    if (action.startsWith('workspace.') && !scope.workspaceId) throw forbidden(correlationId);
+    // Only actions on a specific workspace require workspace context.
+    // workspace.create and workspace.read (list) are organisation-level actions.
+    if (WORKSPACE_SPECIFIC_ACTIONS.has(action) && !scope.workspaceId) {
+      throw forbidden(correlationId);
+    }
     if (scope.workspaceId && !isUuid(scope.workspaceId)) throw forbidden(correlationId);
 
     const evaluation: Evaluation = await this.database.withTenant(
