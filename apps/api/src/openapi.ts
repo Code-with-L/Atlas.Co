@@ -43,6 +43,74 @@ export const openApiDocument = {
         },
       },
     },
+    '/v1/crm/records': {
+      get: {
+        operationId: 'listCrmRecords',
+        summary: 'List permitted typed CRM records with pagination and indexed filtering.',
+        responses: {
+          '200': { description: 'Permitted records.' },
+          '401': { description: 'Authentication required.' },
+          '403': { description: 'Access denied.' },
+        },
+      },
+      post: {
+        operationId: 'createCrmRecord',
+        summary: 'Create a typed customer, company, lead or opportunity record.',
+        responses: {
+          '201': { description: 'Record created.' },
+          '422': { description: 'Validation failed; record unchanged.' },
+        },
+      },
+    },
+    '/v1/crm/records/{id}': {
+      get: {
+        operationId: 'getCrmRecord',
+        summary: 'Retrieve a permitted record and its labels associations.',
+        responses: {
+          '200': { description: 'Record and associations.' },
+          '404': { description: 'Not found.' },
+        },
+      },
+      patch: {
+        operationId: 'updateCrmRecord',
+        summary: 'Update permitted typed fields.',
+        responses: {
+          '200': { description: 'Record updated.' },
+          '422': { description: 'Validation failed; record unchanged.' },
+        },
+      },
+    },
+    '/v1/crm/pipeline-stages': {
+      get: {
+        operationId: 'listPipelineStages',
+        summary: 'List permitted pipeline stages.',
+        responses: { '200': { description: 'Stages.' } },
+      },
+      post: {
+        operationId: 'createPipelineStage',
+        summary: 'Create a pipeline stage.',
+        responses: { '201': { description: 'Stage created.' } },
+      },
+    },
+    '/v1/crm/lists': {
+      get: {
+        operationId: 'listCrmLists',
+        summary: 'List managed lists and filtered views.',
+        responses: { '200': { description: 'Lists.' } },
+      },
+      post: {
+        operationId: 'createCrmList',
+        summary: 'Create a managed list or filtered view.',
+        responses: { '201': { description: 'List created.' } },
+      },
+    },
+    '/v1/crm/lists/{id}/records': {
+      get: {
+        operationId: 'getCrmListRecords',
+        summary: 'List records from a managed list or computed filtered view.',
+        responses: { '200': { description: 'List membership.' } },
+      },
+    },
     '/health/live': {
       get: {
         operationId: 'getLiveness',
@@ -92,6 +160,24 @@ export const openApiDocument = {
               workspaceId: { type: 'string', nullable: true },
             },
           },
+        },
+      },
+      CrmRecord: {
+        type: 'object',
+        required: ['id', 'organization_id', 'workspace_id', 'record_type', 'name'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          organization_id: { type: 'string', format: 'uuid' },
+          workspace_id: { type: 'string', format: 'uuid' },
+          record_type: { type: 'string', enum: ['customer', 'company', 'lead', 'opportunity'] },
+          name: { type: 'string' },
+          email: { type: 'string', nullable: true },
+          phone: { type: 'string', nullable: true },
+          company: { type: 'string', nullable: true },
+          amount: { type: 'string', nullable: true },
+          stage: { type: 'string', nullable: true },
+          close_date: { type: 'string', nullable: true },
+          lead_status: { type: 'string', enum: ['open', 'converted'], nullable: true },
         },
       },
       ApiError: {

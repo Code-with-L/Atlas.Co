@@ -245,6 +245,8 @@ test('shell navigation is derived from server authorisation', async () => {
   assert.ok(allowedAreas.includes('context'));
   assert.ok(allowedAreas.includes('workspaces'));
   assert.ok(allowedAreas.includes('organization-access'));
+  assert.ok(allowedAreas.includes('crm'));
+  assert.ok(allowedAreas.includes('pipelines'));
 
   const deny = await request('POST', `/v1/organizations/${navOrgId}/denies`, {
     cookies: user.cookies,
@@ -297,6 +299,186 @@ test('authenticated non-member cannot access an organisation or change tenant ID
     headers: { 'x-atlas-organization': '11111111-1111-4111-8111-111111111111' },
   });
   assert.equal(randomTenant.status, 403);
+});
+
+test('CRM typed records, associations, stages and list/view semantics are enforced', async () => {
+  const crmHeaders = {
+    'x-atlas-organization': organizationId,
+    'x-atlas-workspace': workspaceId,
+  };
+
+  const customer = await request('POST', '/v1/crm/records', {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: { recordType: 'customer', name: 'Northwind', email: 'ops@northwind.example' },
+  });
+  assert.equal(customer.status, 201, JSON.stringify(customer.body));
+  const customerId = customer.body.id as string;
+  assert.ok(customerId);
+
+  const shared = await request('GET', `/v1/crm/records/${customerId}`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal(shared.status, 200);
+  assert.equal((shared.body.record as { id: string }).id, customerId);
+
+  const badAmount = await request('POST', '/v1/crm/records', {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: { recordType: 'opportunity', name: 'Bad amount', amount: '1000' },
+  });
+  assert.equal(badAmount.status, 422);
+  const unchanged = await request(
+    'GET',
+    '/v1/crm/records?recordType=opportunity&search=Bad%20amount',
+    {
+      cookies: ownerCookies,
+      headers: crmHeaders,
+    },
+  );
+  assert.equal(unchanged.body.total as number, 0);
+
+  const lead = await request('POST', '/v1/crm/records', {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: { recordType: 'lead', name: 'Acme Lead', company: 'Acme' },
+  });
+  assert.equal(lead.status, 201, JSON.stringify(lead.body));
+  const leadId = lead.body.id as string;
+
+  const association = await request('POST', `/v1/crm/records/${leadId}/associations`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: {
+      targetRecordId: customerId,
+      relationshipType: 'contact_for',
+      label: 'Decision Maker',
+    },
+  });
+  assert.equal(association.status, 201, JSON.stringify(association.body));
+  const fromSide = await request('GET', `/v1/crm/records/${leadId}`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  const toSide = await request('GET', `/v1/crm/records/${customerId}`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  const labels = (body: Record<string, unknown>) =>
+    (body.associations as Array<{ label: string }>).map((item) => item.label);
+  assert.ok(labels(fromSide.body).includes('Decision Maker'));
+  assert.ok(labels(toSide.body).includes('Decision Maker'));
+
+  const invalidAssociation = await request('POST', `/v1/crm/records/${leadId}/associations`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: {
+      targetRecordId: customerId,
+      relationshipType: 'not_a_real_type',
+      label: 'Invalid',
+    },
+  });
+  assert.equal(invalidAssociation.status, 422);
+
+  const converted = await request('POST', `/v1/crm/records/${leadId}/convert-to-opportunity`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal(converted.status, 201, JSON.stringify(converted.body));
+  const opportunityId = converted.body.id as string;
+  const convertedLead = await request('GET', `/v1/crm/records/${leadId}`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal((convertedLead.body.record as { lead_status: string }).lead_status, 'converted');
+
+  const stage = await request('POST', '/v1/crm/pipeline-stages', {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: { name: 'Negotiation', position: 1 },
+  });
+  assert.equal(stage.status, 201, JSON.stringify(stage.body));
+  const stageId = stage.body.id as string;
+  const moved = await request('POST', `/v1/crm/records/${opportunityId}/stage`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: { stageId },
+  });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal((moved.body as { stage: string }).stage, 'Negotiation');
+
+  const filtered = await request('POST', '/v1/crm/lists', {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: {
+      kind: 'filtered',
+      name: 'Negotiating',
+      filter: { recordType: 'opportunity', stage: 'Negotiation' },
+    },
+  });
+  assert.equal(filtered.status, 201, JSON.stringify(filtered.body));
+  const filteredId = filtered.body.id as string;
+  let view = await request('GET', `/v1/crm/lists/${filteredId}/records`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal((view.body.records as unknown[]).length, 1);
+
+  const managed = await request('POST', '/v1/crm/lists', {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: { kind: 'managed', name: 'Onboarding' },
+  });
+  assert.equal(managed.status, 201, JSON.stringify(managed.body));
+  const managedId = managed.body.id as string;
+  const entry = await request('POST', `/v1/crm/lists/${managedId}/entries`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+    body: { recordId: customerId, attributes: { stage: 'Implementation' } },
+  });
+  assert.equal(entry.status, 201, JSON.stringify(entry.body));
+  const master = await request('GET', `/v1/crm/records/${customerId}`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal((master.body.record as { stage: string | null }).stage ?? null, null);
+  let listRecords = await request('GET', `/v1/crm/lists/${managedId}/records`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal(
+    (listRecords.body.records as Array<{ listOnlyAttributes?: { stage?: string } }>)[0]
+      ?.listOnlyAttributes?.stage,
+    'Implementation',
+  );
+
+  const removed = await request('DELETE', `/v1/crm/lists/${managedId}/entries/${customerId}`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal(removed.status, 200);
+  listRecords = await request('GET', `/v1/crm/lists/${managedId}/records`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal((listRecords.body.records as unknown[]).length, 0);
+  view = await request('GET', `/v1/crm/lists/${filteredId}/records`, {
+    cookies: ownerCookies,
+    headers: crmHeaders,
+  });
+  assert.equal((view.body.records as unknown[]).length, 1);
+
+  const auditLog = await request('GET', `/v1/organizations/${organizationId}/audit`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+  });
+  const auditActions = (auditLog.body.events as Array<{ action: string }>).map(
+    (item) => item.action,
+  );
+  assert.ok(auditActions.includes('crm.record.created'));
+  assert.ok(auditActions.includes('crm.lead.converted'));
+  assert.ok(auditActions.includes('crm.opportunity.stage_changed'));
 });
 
 test('workspace boundaries, explicit deny and last-owner invariants hold', async () => {

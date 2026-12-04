@@ -54,6 +54,42 @@ export interface AccessSummary {
   scope: { organizationId: string | null; workspaceId: string | null };
 }
 
+export interface CrmRecord {
+  id: string;
+  organization_id: string;
+  workspace_id: string;
+  record_type: 'customer' | 'company' | 'lead' | 'opportunity';
+  name: string;
+  email: string | null;
+  phone: string | null;
+  company: string | null;
+  amount: string | null;
+  stage: string | null;
+  close_date: string | null;
+  lead_status: 'open' | 'converted' | null;
+}
+
+export interface CrmAssociation {
+  id: string;
+  from_record_id: string;
+  to_record_id: string;
+  relationship_type: string;
+  label: string;
+}
+
+export interface PipelineStage {
+  id: string;
+  name: string;
+  position: number;
+}
+
+export interface CrmList {
+  id: string;
+  name: string;
+  kind: 'managed' | 'filtered';
+  filter_definition: { recordType?: string; stage?: string; search?: string };
+}
+
 export interface OrganizationMembership {
   organization_id: string;
   user_id: string;
@@ -144,5 +180,77 @@ export const api = {
       `/organizations/${context.organizationId}/workspaces`,
       { method: 'POST', body: JSON.stringify({ name }) },
       { organizationId: context.organizationId },
+    ),
+
+  crmRecords: (context: ContextHeaders, query: Record<string, string | number> = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) params.set(key, String(value));
+    const suffix = params.size ? `?${params.toString()}` : '';
+    return request<{ records: CrmRecord[]; total: number }>(`/crm/records${suffix}`, {}, context);
+  },
+  crmRecord: (id: string, context: ContextHeaders) =>
+    request<{ record: CrmRecord; associations: CrmAssociation[] }>(
+      `/crm/records/${id}`,
+      {},
+      context,
+    ),
+  createCrmRecord: (body: Record<string, unknown>, context: ContextHeaders) =>
+    request<CrmRecord>('/crm/records', { method: 'POST', body: JSON.stringify(body) }, context),
+  updateCrmRecord: (id: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<CrmRecord>(
+      `/crm/records/${id}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+      context,
+    ),
+  createAssociation: (id: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<{ status: string }>(
+      `/crm/records/${id}/associations`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      context,
+    ),
+  convertLead: (id: string, context: ContextHeaders) =>
+    request<CrmRecord>(`/crm/records/${id}/convert-to-opportunity`, { method: 'POST' }, context),
+  moveStage: (id: string, stageId: string, context: ContextHeaders) =>
+    request<CrmRecord>(
+      `/crm/records/${id}/stage`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ stageId }),
+      },
+      context,
+    ),
+  pipelineStages: (context: ContextHeaders) =>
+    request<{ stages: PipelineStage[] }>('/crm/pipeline-stages', {}, context),
+  createPipelineStage: (body: { name: string; position: number }, context: ContextHeaders) =>
+    request<PipelineStage>(
+      '/crm/pipeline-stages',
+      { method: 'POST', body: JSON.stringify(body) },
+      context,
+    ),
+  crmLists: (context: ContextHeaders) => request<{ lists: CrmList[] }>('/crm/lists', {}, context),
+  createCrmList: (body: Record<string, unknown>, context: ContextHeaders) =>
+    request<CrmList>('/crm/lists', { method: 'POST', body: JSON.stringify(body) }, context),
+  crmListRecords: (id: string, context: ContextHeaders) =>
+    request<{
+      list: CrmList;
+      records: Array<{ record: CrmRecord; listOnlyAttributes?: Record<string, unknown> }>;
+    }>(`/crm/lists/${id}/records`, {}, context),
+  addListEntry: (id: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<{ status: string }>(
+      `/crm/lists/${id}/entries`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      context,
+    ),
+  removeListEntry: (id: string, recordId: string, context: ContextHeaders) =>
+    request<{ status: string }>(
+      `/crm/lists/${id}/entries/${recordId}`,
+      { method: 'DELETE' },
+      context,
     ),
 };

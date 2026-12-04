@@ -14,6 +14,9 @@ import {
 const WORKSPACE_SPECIFIC_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'workspace.update',
   'workspace.select',
+  'crm.read',
+  'crm.create',
+  'crm.update',
 ]);
 
 export interface Scope {
@@ -138,7 +141,8 @@ export class TrustGateway {
   ): Promise<boolean> {
     if (!principal || !scope.organizationId || !isUuid(scope.organizationId)) return false;
     try {
-      this.assertScope(scope, action, correlationId);
+      // Navigation is an organisation-level visibility check. Explicit deny and
+      // role grants still apply; a missing workspace ID does not hide the area.
       const evaluation = await this.evaluateAccess(principal, scope, action, correlationId);
       return evaluation.allowed;
     } catch {

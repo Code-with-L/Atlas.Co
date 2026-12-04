@@ -489,6 +489,63 @@ a {
   color: var(--atlas-color-text-secondary-accessible);
 }
 
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--atlas-space-4);
+  margin-bottom: var(--atlas-space-6);
+}
+
+.filter-row label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--atlas-space-1);
+  font-size: var(--atlas-font-size-meta);
+  color: var(--atlas-color-text-secondary-accessible);
+}
+
+select {
+  font: inherit;
+  color: inherit;
+  padding: var(--atlas-space-2) var(--atlas-space-3);
+  border: var(--atlas-border-interactive);
+  border-radius: var(--atlas-radius-md);
+  background: var(--atlas-color-surface);
+}
+
+.pipeline-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--atlas-space-4);
+  margin-bottom: var(--atlas-space-6);
+}
+
+.pipeline-column {
+  background: var(--atlas-color-secondary-surface);
+  border: var(--atlas-border-hairline);
+  border-radius: var(--atlas-radius-lg);
+  padding: var(--atlas-space-4);
+  min-width: 0;
+}
+
+.pipeline-column .card-title {
+  margin-bottom: var(--atlas-space-4);
+}
+
+.pipeline-card {
+  margin-bottom: var(--atlas-space-3);
+  padding: var(--atlas-space-4);
+}
+
+.pipeline-card a {
+  font-weight: 600;
+}
+
+.pipeline-card .page-note {
+  margin: var(--atlas-space-2) 0;
+}
+
 @media (max-width: 64rem) {
   .app-shell {
     grid-template-columns: 13rem minmax(0, 1fr);

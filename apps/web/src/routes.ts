@@ -10,6 +10,8 @@ export const APP_ROUTES = {
   accessDenied: '/access/denied',
   dashboard: '/dashboard',
   crm: '/crm',
+  crmRecord: '/crm/records/:id',
+  crmLists: '/crm/lists',
   pipelines: '/pipelines',
   tasks: '/tasks',
   activities: '/activities',

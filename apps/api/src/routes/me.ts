@@ -16,6 +16,8 @@ interface NavCheck {
 /** Navigation is derived server-side; the browser never decides permissions. */
 const ORGANISATION_NAV: NavCheck[] = [
   { id: 'context', label: 'Context', path: '/context', action: 'organization.read' },
+  { id: 'crm', label: 'CRM', path: '/crm', action: 'crm.read' },
+  { id: 'pipelines', label: 'Pipelines', path: '/pipelines', action: 'crm.read' },
   { id: 'workspaces', label: 'Workspaces', path: '/workspaces', action: 'workspace.read' },
   {
     id: 'organization-access',
