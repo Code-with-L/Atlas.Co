@@ -139,6 +139,10 @@ test('invalid, expired and incorrectly issued credentials are rejected', async (
 test('organisation creation establishes owner, workspace and audit evidence', async () => {
   const user = await signIn();
   assert.equal(user.context.hasOrganization, false);
+  const identity = await request('GET', '/v1/auth/me', { cookies: user.cookies });
+  const userId = identity.body.userId as string;
+  assert.ok(userId);
+
   const created = await request('POST', '/v1/organizations', {
     cookies: user.cookies,
     body: { name: 'Acme Test Org' },
@@ -156,7 +160,61 @@ test('organisation creation establishes owner, workspace and audit evidence', as
   const actions = (audit.body.events as Array<{ action: string }>).map((event) => event.action);
   assert.ok(actions.includes('organization.create'));
   assert.ok(actions.includes('workspace.create'));
-  assert.ok(actions.includes('auth.signed_in'));
+
+  // Pre-tenant sign-in audit is attributed to the authenticated user and
+  // exists without an organisation context.
+  const ownerClient = new pg.Client({ connectionString: database.ownerUrl });
+  await ownerClient.connect();
+  const signInAudit = await ownerClient.query<{
+    actor_user_id: string;
+    organization_id: string | null;
+  }>(
+    `SELECT actor_user_id, organization_id FROM audit_event
+     WHERE action = 'auth.signed_in' AND actor_user_id = $1`,
+    [userId],
+  );
+  assert.equal(signInAudit.rowCount, 1);
+  assert.equal(signInAudit.rows[0]?.actor_user_id, userId);
+  assert.equal(signInAudit.rows[0]?.organization_id ?? null, null);
+  await ownerClient.end();
+});
+
+test('audit RLS prevents inserting another user’s sign-in event', async () => {
+  const user = await signIn();
+  const identity = await request('GET', '/v1/auth/me', { cookies: user.cookies });
+  const userId = identity.body.userId as string;
+  assert.ok(userId);
+  const otherUserId = '99999999-9999-4999-8999-999999999999';
+
+  const client = new pg.Client({ connectionString: database.appUrl });
+  await client.connect();
+  await client.query('BEGIN');
+  try {
+    await client.query(`SELECT set_config('app.actor_id', $1, true)`, [userId]);
+    await client.query(`SELECT set_config('app.tenant_id', '', true)`);
+    await client.query(`SELECT set_config('app.workspace_id', '', true)`);
+
+    // The same actor may record its own event.
+    await client.query(
+      `INSERT INTO audit_event (actor_user_id, action, resource_type, correlation_id, detail)
+       VALUES ($1, 'test.self', 'test', 'self-check', '{}'::jsonb)`,
+      [userId],
+    );
+
+    // A different actor's ID is rejected by the audit RLS WITH CHECK policy.
+    await assert.rejects(
+      () =>
+        client.query(
+          `INSERT INTO audit_event (actor_user_id, action, resource_type, correlation_id, detail)
+           VALUES ($1, 'auth.signed_in', 'session', 'forged-check', '{}'::jsonb)`,
+          [otherUserId],
+        ),
+      (error: unknown) => (error as { code?: string }).code === '42501',
+    );
+  } finally {
+    await client.query('ROLLBACK');
+    await client.end();
+  }
 });
 
 let organizationId = '';
@@ -518,15 +576,33 @@ test('database is non-privileged and RLS is forced', async () => {
   await verify.withActor(
     { actorId: '00000000-0000-0000-0000-000000000000', correlationId: 'check' },
     async (client) => {
-      const role = await client.query<{ usesuper: boolean; rolbypassrls: boolean }>(
-        `SELECT usesuper, rolbypassrls FROM pg_user WHERE usename = current_user`,
+      const role = await client.query<{ usesuper: boolean; usebypassrls: boolean }>(
+        `SELECT usesuper, usebypassrls FROM pg_user WHERE usename = current_user`,
       );
       assert.equal(role.rows[0]?.usesuper, false);
-      assert.equal(role.rows[0]?.rolbypassrls, false);
-      const policies = await client.query<{ tablename: string }>(
-        `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND rowsecurity ORDER BY tablename`,
+      assert.equal(role.rows[0]?.usebypassrls, false);
+
+      const owned = await client.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM pg_tables
+         WHERE schemaname = 'public' AND tableowner = current_user`,
       );
-      assert.ok(policies.rows.length >= 4);
+      assert.equal(owned.rows[0]?.count, 0);
+
+      const forced = await client.query<{ relname: string }>(
+        `SELECT relname FROM pg_class
+         WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+           AND relrowsecurity AND relforcerowsecurity ORDER BY relname`,
+      );
+      const forcedTables = forced.rows.map((row) => row.relname);
+      for (const table of [
+        'organization_membership',
+        'workspace',
+        'workspace_membership',
+        'permission_deny',
+        'audit_event',
+      ]) {
+        assert.ok(forcedTables.includes(table), `${table} must have FORCE ROW LEVEL SECURITY`);
+      }
     },
   );
   await verify.close();

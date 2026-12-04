@@ -87,6 +87,10 @@ export class AuthService {
       { actorId: '00000000-0000-0000-0000-000000000000', correlationId },
       async (client) => {
         const user = await upsertUser(client, claims);
+        // Before an organisation exists, the authenticated user is the actor
+        // for their own sign-in audit event. Rebind the transaction-local
+        // actor context to the resolved principal; no tenant context is set.
+        await client.query(`SELECT set_config('app.actor_id', $1, true)`, [user.id]);
         const sessionId = await createSession(
           client,
           user.id,
