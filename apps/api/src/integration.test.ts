@@ -599,8 +599,15 @@ test('concurrent membership changes preserve the last-owner invariant', async ()
         body,
       }),
     ]);
-    // Exactly one operation succeeds; the other fails closed with 409, never 5xx.
-    assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
+    // Exactly one operation succeeds. The other fails closed: 409 from the
+    // last-owner check, or 403 if the acting owner was demoted first and the
+    // gateway correctly re-evaluated membership. Never 5xx, never two successes.
+    const statuses = results.map((result) => result.status).sort();
+    assert.equal(statuses[0], 200);
+    assert.ok(
+      statuses[1] === 409 || statuses[1] === 403,
+      `Unexpected concurrent change statuses: ${statuses.join(', ')}`,
+    );
     const owners = await verify.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM organization_membership
        WHERE organization_id = $1 AND role = 'owner' AND status = 'active'`,
@@ -609,11 +616,14 @@ test('concurrent membership changes preserve the last-owner invariant', async ()
     assert.equal(Number(owners.rows[0]?.count), 1);
   }
 
-  await restoreTwoOwners();
-  await concurrentlyChangeBoth({ role: 'member' });
-  await restoreTwoOwners();
-  await concurrentlyChangeBoth({ status: 'revoked' });
-  await verify.end();
+  try {
+    await restoreTwoOwners();
+    await concurrentlyChangeBoth({ role: 'member' });
+    await restoreTwoOwners();
+    await concurrentlyChangeBoth({ status: 'revoked' });
+  } finally {
+    await verify.end();
+  }
 });
 
 test('database is non-privileged and RLS is forced', async () => {
