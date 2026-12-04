@@ -47,11 +47,13 @@ jobs:
       DATABASE_TEST_URL: postgresql://atlas_ci_owner:${{ secrets.D2_CI_POSTGRES_PASSWORD || 'atlas-ci-test-only' }}@127.0.0.1:5432/postgres
 
     steps:
+      # Checkout v7 includes SHA-256 repository support and runs on Node 24.
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
+      # setup-node v7 runs on Node 24; node-version remains the project runtime.
       - name: Set up pinned Node.js toolchain
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22.12.0
           cache: npm
