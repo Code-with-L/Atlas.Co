@@ -3,8 +3,10 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth-context.js';
 import {
   AccessDeniedPage,
+  AccountPage,
   CallbackPage,
   ContextPage,
+  OrganizationAccessPage,
   OrganizationRegistrationPage,
   SignInPage,
   WorkspaceContextPage,
@@ -138,10 +140,18 @@ export function App(): JSX.Element {
           }
         />
         <Route
+          path={APP_ROUTES.organizationAccess}
+          element={
+            <RequireAuth>
+              <OrganizationAccessPage />
+            </RequireAuth>
+          }
+        />
+        <Route
           path={APP_ROUTES.account}
           element={
             <RequireAuth>
-              <ContextPage />
+              <AccountPage />
             </RequireAuth>
           }
         />

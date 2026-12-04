@@ -1,19 +1,28 @@
 :root {
+  /* Approved ATLAS brand tokens */
   --atlas-color-workspace: #f6f7f0;
   --atlas-color-surface: #ffffff;
   --atlas-color-secondary-surface: #f5f5f5;
   --atlas-color-emphasis: #1f1f1f;
   --atlas-color-text: #202020;
-  --atlas-color-text-secondary: #6b6b6b;
+  --atlas-color-text-secondary: #777777;
   --atlas-color-border: #e5e5e5;
-  --atlas-color-divider: #eeeeee;
   --atlas-color-success: #2f7a4f;
   --atlas-color-success-surface: #e8f3ec;
 
+  /* Accessible working shades from the brand brief */
+  --atlas-color-text-secondary-accessible: #6b6b6b;
+  --atlas-color-border-interactive: #8f8f8f;
+  --atlas-color-action-hover: #333333;
+  --atlas-color-error: #9b2c2c;
+  --atlas-color-error-surface: #fdf2f2;
+
   --atlas-font-sans: 'Geist Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --atlas-font-size-caption: 0.8125rem;
   --atlas-font-size-body: 0.875rem;
   --atlas-font-size-meta: 0.75rem;
   --atlas-font-size-title: 1.5rem;
+  --atlas-font-size-section: 1rem;
   --atlas-line-height-body: 1.5;
 
   --atlas-space-1: 0.25rem;
@@ -28,5 +37,10 @@
   --atlas-radius-lg: 0.5rem;
 
   --atlas-border-hairline: 1px solid var(--atlas-color-border);
+  --atlas-border-interactive: 1px solid var(--atlas-color-border-interactive);
   --atlas-focus-ring: 2px solid var(--atlas-color-emphasis);
+  --atlas-shadow-dialog: 0 8px 24px rgba(31, 31, 31, 0.12);
+
+  --atlas-breakpoint-tablet: 64rem;
+  --atlas-breakpoint-mobile: 48rem;
 }

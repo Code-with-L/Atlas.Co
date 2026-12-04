@@ -43,6 +43,24 @@ export interface ContextHeaders {
   workspaceId?: string;
 }
 
+export interface NavArea {
+  id: string;
+  label: string;
+  path: string;
+}
+
+export interface AccessSummary {
+  areas: NavArea[];
+  scope: { organizationId: string | null; workspaceId: string | null };
+}
+
+export interface OrganizationMembership {
+  organization_id: string;
+  user_id: string;
+  role: 'owner' | 'admin' | 'member';
+  status: 'active' | 'revoked';
+}
+
 async function request<T>(
   path: string,
   init: RequestInit = {},
@@ -82,7 +100,32 @@ export const api = {
       `/auth/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
     ),
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
+  access: (context: ContextHeaders) =>
+    request<AccessSummary>(
+      '/me/access',
+      {},
+      {
+        organizationId: context.organizationId,
+        workspaceId: context.workspaceId,
+      },
+    ),
   organizations: () => request<{ organizations: OrganizationSummary[] }>('/organizations'),
+  organization: (id: string, context: ContextHeaders) =>
+    request<OrganizationSummary>(
+      `/organizations/${id}`,
+      {},
+      {
+        organizationId: context.organizationId,
+      },
+    ),
+  organizationMembers: (id: string, context: ContextHeaders) =>
+    request<{ memberships: OrganizationMembership[] }>(
+      `/organizations/${id}/memberships`,
+      {},
+      {
+        organizationId: context.organizationId,
+      },
+    ),
   createOrganization: (name: string) =>
     request<{ organization: OrganizationSummary; workspace: WorkspaceSummary }>('/organizations', {
       method: 'POST',

@@ -3,6 +3,7 @@ export const APP_ROUTES = {
   signIn: '/signin',
   callback: '/auth/callback',
   organizationOnboarding: '/onboarding/organization',
+  organizationAccess: '/organization/access',
   workspaces: '/workspaces',
   context: '/context',
   account: '/account',

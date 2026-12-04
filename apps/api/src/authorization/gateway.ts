@@ -80,28 +80,7 @@ export class TrustGateway {
     return { organizationId, workspaceId };
   }
 
-  async authorize(
-    principal: Principal,
-    scope: Scope,
-    action: Action,
-    resource: string,
-    correlationId: string,
-  ): Promise<ScopedDecision> {
-    if (!principal) throw unauthorized(correlationId);
-    const reference = decisionReference(correlationId);
-
-    // Authenticated principals may create their first organisation; no tenant exists yet.
-    if (action === 'organization.create') {
-      return {
-        reference,
-        principalId: principal.userId,
-        action,
-        resource,
-        correlationId,
-        expiresAt: new Date(Date.now() + 60_000),
-      };
-    }
-
+  private assertScope(scope: Scope, action: Action, correlationId: string): void {
     if (!scope.organizationId) throw forbidden(correlationId);
     if (!isUuid(scope.organizationId)) throw forbidden(correlationId);
     // Only actions on a specific workspace require workspace context.
@@ -110,13 +89,17 @@ export class TrustGateway {
       throw forbidden(correlationId);
     }
     if (scope.workspaceId && !isUuid(scope.workspaceId)) throw forbidden(correlationId);
+  }
 
-    const evaluation: Evaluation = await this.database.withTenant(
-      scope.organizationId,
-      {
-        ...contextOf(principal, correlationId),
-        workspaceId: scope.workspaceId,
-      },
+  private async evaluateAccess(
+    principal: Principal,
+    scope: Scope,
+    action: Action,
+    correlationId: string,
+  ): Promise<Evaluation> {
+    return this.database.withTenant(
+      scope.organizationId as string,
+      { ...contextOf(principal, correlationId), workspaceId: scope.workspaceId },
       async (client) => {
         const organizationRole = await activeOrganizationRole(
           client,
@@ -144,6 +127,49 @@ export class TrustGateway {
         );
       },
     );
+  }
+
+  /** Read-only capability check for shell navigation; uses the same policy and explicit deny. */
+  async can(
+    principal: Principal,
+    scope: Scope,
+    action: Action,
+    correlationId: string,
+  ): Promise<boolean> {
+    if (!principal || !scope.organizationId || !isUuid(scope.organizationId)) return false;
+    try {
+      this.assertScope(scope, action, correlationId);
+      const evaluation = await this.evaluateAccess(principal, scope, action, correlationId);
+      return evaluation.allowed;
+    } catch {
+      return false;
+    }
+  }
+
+  async authorize(
+    principal: Principal,
+    scope: Scope,
+    action: Action,
+    resource: string,
+    correlationId: string,
+  ): Promise<ScopedDecision> {
+    if (!principal) throw unauthorized(correlationId);
+    const reference = decisionReference(correlationId);
+
+    // Authenticated principals may create their first organisation; no tenant exists yet.
+    if (action === 'organization.create') {
+      return {
+        reference,
+        principalId: principal.userId,
+        action,
+        resource,
+        correlationId,
+        expiresAt: new Date(Date.now() + 60_000),
+      };
+    }
+
+    this.assertScope(scope, action, correlationId);
+    const evaluation = await this.evaluateAccess(principal, scope, action, correlationId);
 
     if (!evaluation.allowed) {
       // Detailed reasoning is written to protected audit evidence, not the response.

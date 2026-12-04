@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Config } from './config.js';
 import { openApiDocument } from './openapi.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createMeRouter } from './routes/me.js';
 import { createTenancyRouter } from './routes/tenancy.js';
 import type { Services } from './services/index.js';
 
@@ -24,6 +25,7 @@ export function createV1Router(config: Config, services: Services = {}): Router 
   });
 
   router.use('/auth', createAuthRouter(config, services.auth));
+  router.use('/me', createMeRouter(services.gateway));
   router.use(
     '/',
     createTenancyRouter({

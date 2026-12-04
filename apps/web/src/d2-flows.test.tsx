@@ -26,11 +26,26 @@ function mockFetch(handler: (url: string, init: RequestInit) => Promise<unknown>
   return fetchMock;
 }
 
+const AUTHED_AREAS = [
+  { id: 'context', label: 'Context', path: '/context' },
+  { id: 'workspaces', label: 'Workspaces', path: '/workspaces' },
+  { id: 'organization-access', label: 'Organisation & access', path: '/organization/access' },
+  { id: 'account', label: 'Account', path: '/account' },
+];
+
+function accessBody(areas = AUTHED_AREAS) {
+  return {
+    areas,
+    scope: { organizationId: 'org-1', workspaceId: null },
+  };
+}
+
 function authedFetch(workspaces: unknown[] = []) {
   return mockFetch(async (url) => {
     if (url.includes('/auth/session')) return json({ hasSession: true });
     if (url.includes('/auth/me'))
       return json({ userId: 'user-1', email: 'owner@example.test', displayName: 'Owner' });
+    if (url.includes('/me/access')) return json(accessBody());
     if (url.includes('/organizations') && !url.includes('/workspaces')) {
       return json({ organizations: [{ id: 'org-1', name: 'Acme', slug: 'acme' }] });
     }
@@ -78,6 +93,12 @@ describe('D.2 organisation registration (S-02)', () => {
       if (url.includes('/auth/session')) return json({ hasSession: true });
       if (url.includes('/auth/me'))
         return json({ userId: 'user-1', email: 'owner@example.test', displayName: 'Owner' });
+      if (url.includes('/me/access'))
+        return json(
+          accessBody([
+            { id: 'onboarding', label: 'Register organisation', path: '/onboarding/organization' },
+          ]),
+        );
       if (url === '/v1/organizations' && init.method === 'POST') {
         return json({
           organization: { id: 'org-2', name: 'New Org', slug: 'new-org' },

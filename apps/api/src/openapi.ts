@@ -28,6 +28,21 @@ export const openApiDocument = {
         responses: { '200': { description: 'OpenAPI document.' } },
       },
     },
+    '/v1/me/access': {
+      get: {
+        operationId: 'getMyAccess',
+        summary: 'Return server-authorised shell navigation for the current principal.',
+        responses: {
+          '200': {
+            description: 'Permitted navigation areas and active scope.',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/AccessSummary' } },
+            },
+          },
+          '401': { description: 'Authentication is required.' },
+        },
+      },
+    },
     '/health/live': {
       get: {
         operationId: 'getLiveness',
@@ -52,6 +67,31 @@ export const openApiDocument = {
           name: { type: 'string', enum: ['ATLAS'] },
           apiVersion: { type: 'string', enum: ['v1'] },
           status: { type: 'string', enum: ['foundation'] },
+        },
+      },
+      AccessSummary: {
+        type: 'object',
+        required: ['areas', 'scope'],
+        properties: {
+          areas: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['id', 'label', 'path'],
+              properties: {
+                id: { type: 'string' },
+                label: { type: 'string' },
+                path: { type: 'string' },
+              },
+            },
+          },
+          scope: {
+            type: 'object',
+            properties: {
+              organizationId: { type: 'string', nullable: true },
+              workspaceId: { type: 'string', nullable: true },
+            },
+          },
         },
       },
       ApiError: {

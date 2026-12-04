@@ -221,6 +221,47 @@ test('audit RLS prevents inserting another user’s sign-in event', async () => 
   }
 });
 
+test('shell navigation is derived from server authorisation', async () => {
+  const user = await signIn();
+  const noOrg = await request('GET', '/v1/me/access', { cookies: user.cookies });
+  assert.equal(noOrg.status, 200, JSON.stringify(noOrg.body));
+  const initialAreas = (noOrg.body.areas as Array<{ id: string }>).map((area) => area.id);
+  assert.deepEqual(initialAreas, ['onboarding', 'account']);
+
+  const created = await request('POST', '/v1/organizations', {
+    cookies: user.cookies,
+    body: { name: 'Navigation Org' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const navOrgId = (created.body.organization as { id: string }).id;
+  const contextHeaders = { 'x-atlas-organization': navOrgId };
+
+  const allowed = await request('GET', '/v1/me/access', {
+    cookies: user.cookies,
+    headers: contextHeaders,
+  });
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+  const allowedAreas = (allowed.body.areas as Array<{ id: string }>).map((area) => area.id);
+  assert.ok(allowedAreas.includes('context'));
+  assert.ok(allowedAreas.includes('workspaces'));
+  assert.ok(allowedAreas.includes('organization-access'));
+
+  const deny = await request('POST', `/v1/organizations/${navOrgId}/denies`, {
+    cookies: user.cookies,
+    headers: contextHeaders,
+    body: { action: 'membership.read', reasonCode: 'nav_test' },
+  });
+  assert.equal(deny.status, 201, JSON.stringify(deny.body));
+
+  const denied = await request('GET', '/v1/me/access', {
+    cookies: user.cookies,
+    headers: contextHeaders,
+  });
+  assert.equal(denied.status, 200);
+  const deniedAreas = (denied.body.areas as Array<{ id: string }>).map((area) => area.id);
+  assert.ok(!deniedAreas.includes('organization-access'));
+});
+
 let organizationId = '';
 let workspaceId = '';
 let ownerCookies: ReturnType<typeof jar>;
