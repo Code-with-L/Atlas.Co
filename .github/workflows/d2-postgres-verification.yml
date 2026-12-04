@@ -1,0 +1,67 @@
+name: D.2 PostgreSQL verification
+
+# Runs the D.2 database integration suite against a disposable PostgreSQL
+# service container on a hosted Ubuntu runner. No developer machine, local
+# Docker daemon or local PostgreSQL installation is involved.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  d2-postgres-verification:
+    name: D.2 tenant isolation and database security suite
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: atlas_ci_owner
+          POSTGRES_PASSWORD: ${{ secrets.D2_CI_POSTGRES_PASSWORD || 'atlas-ci-test-only' }}
+          POSTGRES_DB: postgres
+          # The migration creates the runtime role atlas_app with LOGIN and no
+          # password. Trust auth is limited to this ephemeral container; the
+          # application role itself remains non-owner, non-superuser and
+          # NOBYPASSRLS. No production or developer database is involved.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U atlas_ci_owner -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+          --health-start-period 10s
+
+    env:
+      # Setup role only: creates the disposable database, runs migrations and
+      # creates atlas_app. The runtime connection URL is derived from this by
+      # the harness and uses the non-privileged atlas_app role.
+      DATABASE_TEST_URL: postgresql://atlas_ci_owner:${{ secrets.D2_CI_POSTGRES_PASSWORD || 'atlas-ci-test-only' }}@127.0.0.1:5432/postgres
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pinned Node.js toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
+          cache: npm
+
+      - name: Install dependencies from lockfile
+        run: npm ci --no-audit --no-fund
+
+      - name: Confirm database target is the ephemeral CI service
+        run: |
+          node -e "const u=new URL(process.env.DATABASE_TEST_URL); if (!['localhost','127.0.0.1'].includes(u.hostname) || u.port !== '5432') { console.error('Refusing to run D.2 database tests against a non-local target.'); process.exit(1); } console.log('Database target verified as the ephemeral CI service.');"
+
+      - name: Run D.2 database integration suite (migrations applied via node-pg-migrate)
+        run: npm run test:db

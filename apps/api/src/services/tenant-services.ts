@@ -6,7 +6,7 @@ import type { Principal } from '../identity/principal.js';
 import { conflict, notFound } from '../http/errors.js';
 import {
   changeOrganizationMembership,
-  countActiveOwnersForUpdate,
+  lockActiveOwners,
   getOrganization,
   getWorkspace,
   insertDeny,
@@ -363,16 +363,14 @@ export class MembershipService {
       organizationId,
       { actorId: principal.userId, correlationId },
       async (client) => {
-        const owners = await countActiveOwnersForUpdate(client, organizationId);
+        // All active owner rows are locked before the invariant is checked.
+        // A target that is an active owner is therefore part of this snapshot.
+        const lockedOwners = await lockActiveOwners(client, organizationId);
+        const targetIsLockedOwner = lockedOwners.some((owner) => owner.user_id === targetUserId);
         const demotingOwner =
-          (change.status === 'revoked' || (change.role && change.role !== 'owner')) &&
-          (
-            await client.query<{ role: string; status: string }>(
-              `SELECT role, status FROM organization_membership WHERE organization_id = $1 AND user_id = $2`,
-              [organizationId, targetUserId],
-            )
-          ).rows[0]?.role === 'owner';
-        if (demotingOwner && owners <= 1) {
+          targetIsLockedOwner &&
+          (change.status === 'revoked' || Boolean(change.role && change.role !== 'owner'));
+        if (demotingOwner && lockedOwners.length <= 1) {
           throw conflict('The last organisation owner cannot be demoted or removed.');
         }
         const updated = await changeOrganizationMembership(

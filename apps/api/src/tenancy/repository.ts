@@ -231,17 +231,29 @@ export async function listWorkspaceMembers(
   return result.rows;
 }
 
-/** Locks membership rows so concurrent changes cannot both remove the last owner. */
-export async function countActiveOwnersForUpdate(
+export interface LockedOwnerRow {
+  user_id: string;
+  role: 'owner';
+  status: 'active';
+}
+
+/**
+ * Locks all active owner rows in a deterministic order. PostgreSQL forbids
+ * FOR UPDATE with aggregation, so the invariant is checked from these locked
+ * rows rather than from an aggregate computed before the locks are held.
+ */
+export async function lockActiveOwners(
   client: Queryable,
   organizationId: string,
-): Promise<number> {
-  const result = await client.query<{ count: string }>(
-    `SELECT count(*)::text AS count FROM organization_membership
-     WHERE organization_id = $1 AND role = 'owner' AND status = 'active' FOR UPDATE`,
+): Promise<LockedOwnerRow[]> {
+  const result = await client.query<LockedOwnerRow>(
+    `SELECT user_id, role, status FROM organization_membership
+     WHERE organization_id = $1 AND role = 'owner' AND status = 'active'
+     ORDER BY user_id
+     FOR UPDATE`,
     [organizationId],
   );
-  return Number(result.rows[0]?.count ?? '0');
+  return result.rows;
 }
 
 export async function changeOrganizationMembership(

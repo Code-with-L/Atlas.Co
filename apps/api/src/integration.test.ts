@@ -251,7 +251,17 @@ test('workspace boundaries, explicit deny and last-owner invariants hold', async
   });
   assert.equal(deniedUpdate.status, 403);
   assert.ok(deniedUpdate.body.reference);
-  assert.ok(!JSON.stringify(deniedUpdate.body).includes('test_policy'));
+  const denialBody = JSON.stringify(deniedUpdate.body).toLowerCase();
+  for (const internalDetail of [
+    'test_policy',
+    'explicit_deny',
+    'no_grant',
+    'reason_code',
+    'policy',
+    'membership',
+  ]) {
+    assert.ok(!denialBody.includes(internalDetail), `Denial leaked: ${internalDetail}`);
+  }
 
   const lastOwner = await request(
     'PATCH',
@@ -430,10 +440,15 @@ test('pooled connections do not leak tenant context', async () => {
   }
   const reused = await pool.connect();
   try {
-    const setting = await reused.query<{ setting: string | null }>(
-      `SELECT nullif(current_setting('app.tenant_id', true), '') AS setting`,
+    const setting = await reused.query<{
+      tenant: string | null;
+      actor: string | null;
+    }>(
+      `SELECT nullif(current_setting('app.tenant_id', true), '') AS tenant,
+              nullif(current_setting('app.actor_id', true), '') AS actor`,
     );
-    assert.equal(setting.rows[0]?.setting ?? '', '');
+    assert.equal(setting.rows[0]?.tenant ?? '', '');
+    assert.equal(setting.rows[0]?.actor ?? '', '');
     const rows = await reused.query(`SELECT id FROM workspace`);
     assert.equal(rows.rowCount, 0);
   } finally {
@@ -443,50 +458,58 @@ test('pooled connections do not leak tenant context', async () => {
 });
 
 test('concurrent membership changes preserve the last-owner invariant', async () => {
-  const client = new pg.Client({ connectionString: database.ownerUrl });
-  await client.connect();
-  const secondUser = await client.query<{ id: string }>(
+  const verify = new pg.Client({ connectionString: database.ownerUrl });
+  await verify.connect();
+  const secondUser = await verify.query<{ id: string }>(
     `SELECT id FROM atlas_user WHERE subject = 'test-user-2'`,
   );
   const secondId = secondUser.rows[0]?.id;
   assert.ok(secondId);
-  await client.query(
-    `UPDATE organization_membership SET role = 'owner', status = 'active'
-     WHERE organization_id = $1 AND user_id = $2`,
-    [organizationId, secondId],
-  );
-  await client.query(
-    `UPDATE workspace_membership SET status = 'active'
-     WHERE organization_id = $1 AND user_id = $2`,
-    [organizationId, secondId],
-  );
-  await client.end();
+  const identity = await request('GET', '/v1/auth/me', { cookies: ownerCookies });
+  const ownerId = identity.body.userId as string;
 
-  const first = await request('GET', '/v1/auth/me', { cookies: ownerCookies });
-  const ownerId = first.body.userId as string;
-  const results = await Promise.all([
-    request('PATCH', `/v1/organizations/${organizationId}/memberships/${ownerId}`, {
-      cookies: ownerCookies,
-      headers: { 'x-atlas-organization': organizationId },
-      body: { role: 'member' },
-    }),
-    request('PATCH', `/v1/organizations/${organizationId}/memberships/${secondId}`, {
-      cookies: ownerCookies,
-      headers: { 'x-atlas-organization': organizationId },
-      body: { role: 'member' },
-    }),
-  ]);
-  const statuses = results.map((result) => result.status).sort();
-  assert.deepEqual(statuses, [200, 409]);
+  async function restoreTwoOwners(): Promise<void> {
+    await verify.query(
+      `UPDATE organization_membership SET role = 'owner', status = 'active'
+       WHERE organization_id = $1 AND user_id = ANY($2::uuid[])`,
+      [organizationId, [ownerId, secondId]],
+    );
+    await verify.query(
+      `UPDATE workspace_membership SET status = 'active'
+       WHERE organization_id = $1 AND user_id = ANY($2::uuid[])`,
+      [organizationId, [ownerId, secondId]],
+    );
+  }
 
-  const verify = new pg.Client({ connectionString: database.ownerUrl });
-  await verify.connect();
-  const owners = await verify.query<{ count: string }>(
-    `SELECT count(*)::text AS count FROM organization_membership
-     WHERE organization_id = $1 AND role = 'owner' AND status = 'active'`,
-    [organizationId],
-  );
-  assert.equal(Number(owners.rows[0]?.count), 1);
+  async function concurrentlyChangeBoth(
+    body: { role: 'member' } | { status: 'revoked' },
+  ): Promise<void> {
+    const results = await Promise.all([
+      request('PATCH', `/v1/organizations/${organizationId}/memberships/${ownerId}`, {
+        cookies: ownerCookies,
+        headers: { 'x-atlas-organization': organizationId },
+        body,
+      }),
+      request('PATCH', `/v1/organizations/${organizationId}/memberships/${secondId}`, {
+        cookies: ownerCookies,
+        headers: { 'x-atlas-organization': organizationId },
+        body,
+      }),
+    ]);
+    // Exactly one operation succeeds; the other fails closed with 409, never 5xx.
+    assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
+    const owners = await verify.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM organization_membership
+       WHERE organization_id = $1 AND role = 'owner' AND status = 'active'`,
+      [organizationId],
+    );
+    assert.equal(Number(owners.rows[0]?.count), 1);
+  }
+
+  await restoreTwoOwners();
+  await concurrentlyChangeBoth({ role: 'member' });
+  await restoreTwoOwners();
+  await concurrentlyChangeBoth({ status: 'revoked' });
   await verify.end();
 });
 
