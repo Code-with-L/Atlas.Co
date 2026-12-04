@@ -13,6 +13,7 @@ import { startTestDatabase, type TestDatabase } from './testing/harness.js';
 
 let oidc: MockOidc;
 let database: TestDatabase;
+let appDatabase: Database | undefined;
 let server: Server;
 let baseUrl: string;
 let config: ReturnType<typeof loadConfig>;
@@ -92,6 +93,7 @@ test.before(async () => {
     OIDC_JWKS_JSON: oidc.jwksJson,
   });
   const services = createServices(config);
+  appDatabase = services.database;
   const app = createApp(config, pino({ level: 'silent' }), services);
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -102,6 +104,8 @@ test.before(async () => {
 
 test.after(async () => {
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+  // Close the application pool before dropping the disposable database.
+  if (appDatabase) await appDatabase.close();
   if (database) await database.close();
   if (oidc) await oidc.close();
 });
