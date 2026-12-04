@@ -109,7 +109,8 @@ export const up = (pgm) => {
       CONSTRAINT crm_list_tenant_fk
         FOREIGN KEY (organization_id, workspace_id)
         REFERENCES workspace (organization_id, id),
-      UNIQUE (organization_id, workspace_id, name)
+      UNIQUE (organization_id, workspace_id, name),
+      UNIQUE (organization_id, workspace_id, id)
     );
   `);
 
