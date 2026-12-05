@@ -369,7 +369,13 @@ export async function claimExecution(
       `INSERT INTO wf_execution_transition
          (organization_id, workspace_id, execution_id, from_status, to_status, actor_id, reason, detail)
        VALUES ($1,$2,$3,'queued','running',$4,NULL,$5::jsonb)`,
-      [scope.organizationId, scope.workspaceId, row.id, leaseOwner, JSON.stringify({ leaseOwner })],
+      [
+        scope.organizationId,
+        scope.workspaceId,
+        row.id,
+        '00000000-0000-0000-0000-000000000001',
+        JSON.stringify({ leaseOwner }),
+      ],
     );
   }
   return row;
