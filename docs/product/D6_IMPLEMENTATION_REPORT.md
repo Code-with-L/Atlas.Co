@@ -1,6 +1,6 @@
 # ATLAS — D.6 Durable Approval & Execution Foundation
 
-**Status:** Implemented. D.7 and D.8 are not started.
+**Status:** Implemented and remediated. Correctness fixes verified against hosted PostgreSQL. D.7 and D.8 are not started.
 
 ## 1. Scope implemented
 
@@ -10,8 +10,8 @@ D.6 provides shared durable primitives required by later agent and workflow work
 - exact-operation fingerprint binding and invalidation;
 - durable execution records, validated transitions and cancellation;
 - stable idempotency for execution initiation;
-- transactional outbox and inbox with deduplication, leases and bounded retries;
-- unknown-outcome reconciliation;
+- transactional outbox and inbox with deduplication, lease fencing and bounded retries;
+- expired-running recovery and unknown-outcome reconciliation;
 - durable audit evidence for approval and execution transitions;
 - service/API contracts for D.7 and D.8.
 
@@ -23,38 +23,53 @@ Workflow primitives own approval/execution state, transitions, recovery and serv
 
 No agent runtime, workflow builder, CRM/Work Management feature, second authorization system or second audit system was added.
 
-## 3. Approval model
+## 3. Approval model and server-authoritative binding
 
-`wf_approval` binds: tenant, workspace, requesting principal, delegation decision reference, operation type, exact normalized parameters, resource type/id/version, authorization decision reference, expiry, status, decision maker/time, one-time execution token, consumption time and idempotency key.
+Clients submit only an `OperationIntent`: operation type, normalized `parameters`, resource type/id/version and optional agent/tool identity and versions. The request schemas are strict; any `principalId`, `tenantId`, `workspaceId`, `decisionReference`, `expiresAt` or status field supplied by a client is rejected with 422.
 
-The fingerprint is SHA-256 over canonical JSON with sorted object keys; array order is preserved. The decision-reference binding is server-derived from the idempotency key so replay is stable; the real gateway decision reference is retained in delegation and audit. A changed parameter, resource version, principal, tenant, workspace, decision reference or expiry produces a different fingerprint and cannot consume the approval. Reuse of an idempotency key with a different fingerprint is rejected with 409.
+The canonical operation is assembled exclusively by `DurableService` with `schemaVersion` (`d6.2`), requesting principal from the authenticated session, tenant/workspace from the verified scope, a stable decision-reference binding derived from the server-held idempotency key, and a server-owned expiry (D.6 infrastructure default of one hour, not a product numeric decision). The real TrustGateway decision reference is recorded in `wf_approval.auth_decision_reference`, in the delegation record and in audit evidence; it is never accepted from a caller.
 
-Decisions are one-time (`pending → approved | rejected`), expire automatically, and consumption is atomic (`approved → consumed`). Replay and duplicate decisions fail closed. Authorization is revalidated against the original principal and current role/membership before an approval can create an execution.
+The fingerprint is SHA-256 over canonical JSON with sorted object keys; array order is preserved. When an approval is used for execution, the canonical operation is reconstructed from the stored approval (original requester, stored expiry, stored idempotency-key binding) and the current server scope. A changed operation type, parameter, resource identity/version, agent/tool identity or version, principal, tenant or workspace fails closed. Reuse of an approval idempotency key with a different intent is rejected with 409.
 
-## 4. Execution lifecycle
+Decisions are one-time (`pending → approved | rejected`), expire automatically, and consumption is atomic (`approved → consumed`). Replay and duplicate decisions fail closed. Current authorization is revalidated against the original requesting principal before an approval can create an execution.
 
-States: `created`, `awaiting_approval`, `approved`, `queued`, `running`, `completed`, `failed`, `cancelled`, `cancel_requested`, `unknown`, `dead_letter`. Transitions are server-validated; terminal states cannot transition further.
+## 4. Execution lifecycle and idempotency
 
-`initiateExecution` is idempotent on `(organization_id, workspace_id, idempotency_key)`. The spec used for fingerprinting is rebuilt with server-authoritative principal and tenant/workspace before hashing. Replaying the same key with the same fingerprint returns the existing execution; a conflicting fingerprint is rejected. Publication of an outbox event never marks an execution complete.
+States: `created`, `awaiting_approval`, `approved`, `queued`, `running`, `completed`, `failed`, `cancelled`, `cancel_requested`, `unknown`, `dead_letter`. Transitions are server-validated and recorded atomically with the state change; terminal states are immutable.
 
-Worker claims use row locks with `SKIP LOCKED`, leases and attempt counters. Cancellation sets `cancel_requested`; a worker checks it at boundaries and cannot claim a cancelled queued execution. Retryable failures requeue; permanent failures enter `dead_letter`. Uncertain external outcomes enter `unknown` with a reconciliation record and require explicit resolution.
+`initiateExecution` now orders its transaction as follows:
 
-## 5. Outbox/inbox and recovery
+1. resolve the authoritative fingerprint from server-owned context;
+2. look up an existing execution by `(organization_id, workspace_id, idempotency_key)`;
+3. return it when fingerprint, approval identity and requester identity match — even when its approval is already consumed;
+4. reject a conflicting fingerprint, approval identity or requester with 409;
+5. only for a genuinely new request, revalidate authorization and atomically consume the approval, insert the execution and enqueue its outbox event.
+
+A concurrent identical request that loses the approval-consumption race re-reads the committed execution and returns the same record rather than creating a duplicate. One-time consumption is not relaxed; every step shares one transaction and rolls back on failure. Publication never marks an execution complete.
+
+### Requester versus executor identity
+
+`wf_execution.requested_by` preserves the principal who initiated the request: the approval requester for approved executions and the authenticated human for unapproved ones. `principal_id` carries the same authorization principal. The worker/service identity is recorded separately in `executor_id` and `lease_owner` when a worker claims the execution. Audit entries record both `requesterId` and `executorId`, so a worker transition cannot overwrite the originating principal or its delegation context.
+
+## 5. Outbox/inbox, lease fencing and recovery
 
 `wf_outbox` commits with the business state change. `wf_inbox` deduplicates on `(organization, workspace, consumer, event_id)`. Worker operations run inside transaction-local tenant context. Both use leases, `SKIP LOCKED`, attempt counters and bounded retry (five attempts, then `dead_letter`).
 
-Failure handling:
+Every successful claim receives a unique `lease_token`. Publication acknowledgement and failure reporting for outbox and inbox must present that token; the update also requires an unexpired lease and the claimed status. A superseded or expired worker receives 409 and cannot mutate the record. Reclaim increments the attempt counter but never resets durable attempt history.
+
+Expired running executions are recovered explicitly: only rows whose lease has expired are selected with `FOR UPDATE SKIP LOCKED`, transitioned atomically from `running` to `unknown`, cleared of lease fields, given a `lease_expired` reconciliation record and a durable transition/audit entry. No automatic retry occurs for the uncertain external operation; an authorised human must resolve the reconciliation record. Duplicate recovery is a no-op and active, unexpired leases are never recovered.
 
 | Failure | Treatment |
 | ------- | --------- |
 | Commit before publish | Pending outbox row survives process termination and is claimed later. |
 | Published before acknowledgement | Deterministic job ID and inbox event ID prevent duplicate effects. |
 | Duplicate delivery | Inbox unique key returns no second record. |
-| Consumer crash | Lease expiry reclaims the message; attempts bound retries. |
-| Side effect before acknowledgement | Execution outcome/reconciliation records the uncertain result; no silent success. |
+| Consumer crash | Lease expiry reclaims the message; stale token is fenced out. |
+| Side effect before acknowledgement | Execution transitions to `unknown` with reconciliation; no silent success. |
+| Worker termination while running | Expired lease recovery moves execution to `unknown`; no auto-repeat. |
 | Retry after completion | Terminal execution state rejects transition. |
 | Cancellation race | `cancel_requested` checked before claim and transition. |
-| Two workers claim | `FOR UPDATE SKIP LOCKED` permits one claim. |
+| Two workers claim | `FOR UPDATE SKIP LOCKED` plus a unique lease token permits one claim. |
 | Poison message | Bounded attempts then `dead_letter`; no silent loss. |
 
 `pg-boss@12.40.0` (MIT) is installed as the selected transport. `createD6Transport` publishes envelopes with job IDs derived from outbox event IDs. No hosted worker process is started in D.6; D.7/D.8 will consume the service contracts.
@@ -66,29 +81,29 @@ REST `/v1/durable`:
 - `GET/POST /approvals`, `GET /approvals/:id`, `POST /approvals/:id/decide`
 - `GET/POST /executions`, `GET /executions/:id`, `POST /executions/:id/cancel`, `POST /executions/:id/reconcile`
 
-Internal service contracts (`DurableService`) cover execution transitions, claiming, outbox publication/acknowledgement/failure, inbox receive/claim/complete/fail and reconciliation. Worker actions use the explicit `WORKER_PRINCIPAL_ID` and `execution.manage`/`durable.manage` allowlist inside TrustGateway. Browser clients cannot supply that identity or unrestricted transition controls; human execution initiation requires `execution.manage`.
+OpenAPI declares strict `OperationIntent` request bodies and documents that binding fields are server-owned. Internal `DurableService` contracts cover transitions, claims, expired-lease recovery, outbox publication/acknowledgement/failure, inbox receive/claim/complete/fail and reconciliation. Worker actions use the explicit `WORKER_PRINCIPAL_ID` with a restricted `execution.manage`/`durable.manage` allowlist inside TrustGateway; browsers cannot supply that identity or unrestricted transitions. `execution.claimed`, `execution.recovered` and `execution.reconciled` now have durable audit evidence with correct actors and correlation.
 
 ## 7. Migrations, constraints and RLS
 
-Migration `20261207000000_durable_execution.mjs` is forward-only and preserves D.2–D.5 schema/data. It adds `wf_approval`, `wf_execution`, `wf_execution_transition`, `wf_outbox`, `wf_inbox` and `wf_reconciliation`.
+`20261207000000_durable_execution.mjs` adds `wf_approval`, `wf_execution`, `wf_execution_transition`, `wf_outbox`, `wf_inbox` and `wf_reconciliation`. Forward-only `20261208000000_durable_execution_corrections.mjs` adds `requested_by`, `executor_id` and `lease_token` columns plus the recovery index, backfilling historical executions from `principal_id`. Previously applied migrations are never modified.
 
-All tables have tenant/workspace ownership, transaction-local RLS with `FORCE`, composite tenant FKs where records reference each other, unique idempotency/event keys and indexes for pending/approval/claim/reconciliation queries. Runtime role remains non-owner, non-superuser and `NOBYPASSRLS`. Transition records are append-only (`SELECT, INSERT` only).
+All tables have tenant/workspace ownership, transaction-local RLS with `FORCE`, composite tenant FKs, unique idempotency/event keys and indexes for approval, claim and recovery queries. Runtime role remains non-owner, non-superuser and `NOBYPASSRLS`. Transition records are append-only (`SELECT, INSERT` only); `audit_event` remains the immutable audit trail.
 
 ## 8. Tests and verification
 
-Unit tests cover fingerprint canonicalization/invalidation, D.6 schemas, policy grants/denials and pg-boss envelope mapping.
+Unit tests cover canonical fingerprinting (including forged server fields), strict request schemas, policy grants/denials and pg-boss envelope mapping.
 
-`npm run check`: typecheck, lint, format, API/web unit tests and API/web production builds — all passed. API unit tests: 34 passed. Web tests: 35 passed.
+`npm run check`: typecheck, lint, format, API and web unit tests and production builds — all passed. API unit tests: **35 passed**. Web tests: **35 passed**.
 
-Hosted PostgreSQL workflow: `https://github.com/Code-with-L/Atlas.Co/actions/runs/47566416620`. Migration `20261207000000_durable_execution` applied successfully. Integration suite result: **15 tests, 15 passed, 0 failed, 0 skipped**. Cleanup stopped and removed the disposable container.
+Hosted PostgreSQL workflow: `https://github.com/Code-with-L/Atlas.Co/actions/runs/47571180587`. Both migrations (`20261207000000_durable_execution`, `20261208000000_durable_execution_corrections`) applied successfully. Integration suite: **15 tests, 15 passed, 0 failed, 0 skipped**. The disposable CI container was stopped and removed.
 
-Evidence covers approval replay/conflict/expiry/decision, idempotent initiation, approval fingerprint mismatch, consumed-approval replay, valid/invalid transitions, concurrent claims, cancellation races, outbox recovery, duplicate inbox delivery, poison messages, unknown reconciliation, cross-tenant denial, explicit deny and audit events.
+Evidence includes: first approved initiation succeeds; identical replay returns the same execution with the approval consumed exactly once; changed parameters/resource version and a different approval conflict on the same key; concurrent identical requests create one execution; forged binding fields are rejected; requester identity is preserved; claim history records the real prior state; stale outbox/inbox and execution lease tokens are rejected after reclaim; duplicate delivery is harmless; bounded poison handling; expired-running recovery, duplicate recovery, active-lease protection and explicit reconciliation; cross-tenant denial, explicit deny and audit evidence for claim and recovery.
 
 ## 9. Limitations and unresolved decisions
 
 - No production worker relay is running; outbox/inbox primitives and the pg-boss publisher adapter are provided for D.7/D.8 consumers.
-- External systems that lack idempotency remain an architectural limitation; ATLAS records `unknown` and requires reconciliation rather than claiming atomicity.
-- Approval expiry duration remains supplied by the calling operation; no new product-level numeric limit was invented.
+- External systems without idempotency remain an architectural limitation; ATLAS records `unknown` and requires reconciliation rather than claiming atomicity. Operation-specific safe retry is deferred to the appropriate consumer phase.
+- Approval expiry is a server-owned infrastructure default; no new product-level numeric limit was invented.
 
 ## 10. Confirmation
 
