@@ -773,15 +773,22 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
   });
   assert.equal(completed.status, 'completed');
 
-  await svc.transitionExecution(workerContext, executionId, { toStatus: 'queued' });
-  const cancel = await request('POST', `/v1/durable/executions/${executionId}/cancel`, {
+  const cancelTarget = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'exec-cancel' },
+  });
+  assert.equal(cancelTarget.status, 201, JSON.stringify(cancelTarget.body));
+  const cancelTargetId = cancelTarget.body.id as string;
+  await svc.transitionExecution(workerContext, cancelTargetId, { toStatus: 'queued' });
+  const cancel = await request('POST', `/v1/durable/executions/${cancelTargetId}/cancel`, {
     cookies: ownerCookies,
     headers: durableHeaders,
   });
   assert.equal(cancel.status, 200);
   assert.equal((cancel.body as { status: string }).status, 'cancel_requested');
   const claimedAfterCancel = await svc.claimExecution(workerContext, 'worker-d', 30);
-  assert.equal(claimedAfterCancel?.id === executionId, false);
+  assert.equal(claimedAfterCancel?.id === cancelTargetId, false);
 
   const outbox = await svc.publishOutbox(workerContext, 'relay-a', 30);
   assert.ok(outbox.length >= 1);
