@@ -299,7 +299,6 @@ export async function transitionExecution(
     failureClass,
     outcome ? JSON.stringify(outcome) : null,
     reason,
-    actorId,
   ];
   const result = await client.query<ExecutionRow>(
     `UPDATE wf_execution SET status = $5,
