@@ -649,7 +649,7 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
     resourceType: 'crm_record',
     resourceId,
     resourceVersion: '1',
-    decisionReference: 'decision:integration',
+    decisionReference: 'approval:approval-1',
     expiresAt: future,
     ...overrides,
   });

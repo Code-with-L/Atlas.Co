@@ -147,7 +147,7 @@ export class DurableService {
       principalId: ctx.principal?.userId ?? '',
       tenantId: requireScope(ctx).organizationId,
       workspaceId: requireScope(ctx).workspaceId,
-      decisionReference: decision.reference,
+      decisionReference: `approval:${input.idempotencyKey}`,
     };
     const fingerprint = operationFingerprint(spec);
     const scope = requireScope(ctx);
