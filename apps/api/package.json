@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --import tsx --test src/config.test.ts src/app.test.ts src/authorization/policy.test.ts",
+    "test": "node --import tsx --test src/config.test.ts src/app.test.ts src/authorization/policy.test.ts src/crm/schemas.test.ts src/work/schemas.test.ts",
     "test:db": "node --import tsx --test src/integration.test.ts",
     "migrate": "tsx scripts/migrate.ts up",
     "migrate:down": "tsx scripts/migrate.ts down"

@@ -481,6 +481,150 @@ test('CRM typed records, associations, stages and list/view semantics are enforc
   assert.ok(auditActions.includes('crm.opportunity.stage_changed'));
 });
 
+test('PD-09 tasks/activities and PD-10 dashboard are persistent, derived and authorised', async () => {
+  const workHeaders = {
+    'x-atlas-organization': organizationId,
+    'x-atlas-workspace': workspaceId,
+  };
+
+  const record = await request('POST', '/v1/crm/records', {
+    cookies: ownerCookies,
+    headers: workHeaders,
+    body: { recordType: 'customer', name: 'Work Relation' },
+  });
+  assert.equal(record.status, 201, JSON.stringify(record.body));
+  const recordId = record.body.id as string;
+
+  const invalidAssignee = await request('POST', '/v1/work/tasks', {
+    cookies: ownerCookies,
+    headers: workHeaders,
+    body: { title: 'Bad assignee', assigneeUserId: '99999999-9999-4999-8999-999999999999' },
+  });
+  assert.equal(invalidAssignee.status, 422);
+
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const task = await request('POST', '/v1/work/tasks', {
+    cookies: ownerCookies,
+    headers: workHeaders,
+    body: {
+      title: 'Follow up',
+      description: 'Call back',
+      dueDate: yesterday,
+      relatedRecordId: recordId,
+    },
+  });
+  assert.equal(task.status, 201, JSON.stringify(task.body));
+  assert.equal((task.body as { status: string }).status, 'open');
+  assert.equal((task.body as { overdue: boolean }).overdue, true);
+  const taskId = task.body.id as string;
+
+  const fetched = await request('GET', `/v1/work/tasks/${taskId}`, {
+    cookies: ownerCookies,
+    headers: workHeaders,
+  });
+  assert.equal(fetched.status, 200);
+  assert.equal((fetched.body as { related_record_id: string }).related_record_id, recordId);
+
+  const edited = await request('PATCH', `/v1/work/tasks/${taskId}`, {
+    cookies: ownerCookies,
+    headers: workHeaders,
+    body: { title: 'Follow up edited' },
+  });
+  assert.equal(edited.status, 200);
+  assert.equal((edited.body as { title: string }).title, 'Follow up edited');
+
+  const completed = await request('POST', `/v1/work/tasks/${taskId}/complete`, {
+    cookies: ownerCookies,
+    headers: workHeaders,
+  });
+  assert.equal(completed.status, 200);
+  assert.equal((completed.body as { status: string }).status, 'completed');
+  assert.equal((completed.body as { overdue: boolean }).overdue, false);
+
+  for (const activityType of ['note', 'call', 'meeting', 'email_logged']) {
+    const created = await request('POST', '/v1/work/activities', {
+      cookies: ownerCookies,
+      headers: workHeaders,
+      body: { activityType, summary: `${activityType} happened`, relatedRecordId: recordId },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+  }
+  const invalidActivity = await request('POST', '/v1/work/activities', {
+    cookies: ownerCookies,
+    headers: workHeaders,
+    body: { activityType: 'email_sent', summary: 'Not permitted' },
+  });
+  assert.equal(invalidActivity.status, 422);
+
+  const history = await request('GET', `/v1/work/records/${recordId}/activities`, {
+    cookies: ownerCookies,
+    headers: workHeaders,
+  });
+  assert.equal(history.status, 200);
+  const entries = history.body.activities as Array<{ occurred_at: string; summary: string }>;
+  assert.equal(entries.length, 4);
+  const times = entries.map((entry) => Date.parse(entry.occurred_at));
+  assert.deepEqual(
+    times,
+    [...times].sort((a, b) => b - a),
+  );
+
+  const dashboard = await request('GET', '/v1/dashboard', {
+    cookies: ownerCookies,
+    headers: workHeaders,
+  });
+  assert.equal(dashboard.status, 200, JSON.stringify(dashboard.body));
+  const summary = dashboard.body as {
+    pipeline: { available: boolean };
+    tasks: { open: number; overdue: number };
+    activities: { items: Array<{ summary: string }> };
+    executions: { available: boolean; reason: string };
+  };
+  assert.equal(summary.pipeline.available, true);
+  assert.ok(summary.tasks.open >= 0);
+  assert.ok(summary.activities.items.some((item) => item.summary === 'call happened'));
+  assert.equal(summary.executions.available, false);
+  assert.match(summary.executions.reason, /No agent or workflow execution records/);
+
+  const auditLog = await request('GET', `/v1/organizations/${organizationId}/audit`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+  });
+  const auditActions = auditLog.body.events as Array<{
+    action: string;
+    detail?: { summary?: string };
+  }>;
+  assert.ok(auditActions.some((event) => event.action === 'work.task.created'));
+  assert.ok(auditActions.some((event) => event.action === 'work.activity.recorded'));
+  assert.ok(!auditActions.some((event) => event.detail?.summary === 'call happened'));
+
+  const intruder = await signIn('valid-code-user2');
+  const crossTenant = await request('GET', `/v1/work/tasks/${taskId}`, {
+    cookies: intruder.cookies,
+    headers: workHeaders,
+  });
+  assert.equal(crossTenant.status, 403);
+
+  const deny = await request('POST', `/v1/organizations/${organizationId}/denies`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+    body: { action: 'work.read', reasonCode: 'work_denied' },
+  });
+  assert.equal(deny.status, 201, JSON.stringify(deny.body));
+  const deniedTasks = await request('GET', '/v1/work/tasks', {
+    cookies: ownerCookies,
+    headers: workHeaders,
+  });
+  assert.equal(deniedTasks.status, 403);
+  const deniedDashboard = await request('GET', '/v1/dashboard', {
+    cookies: ownerCookies,
+    headers: workHeaders,
+  });
+  assert.equal(deniedDashboard.status, 200);
+  const deniedSummary = deniedDashboard.body as { tasks: { denied: boolean } };
+  assert.equal(deniedSummary.tasks.denied, true);
+});
+
 test('workspace boundaries, explicit deny and last-owner invariants hold', async () => {
   const second = await request('POST', `/v1/organizations/${organizationId}/workspaces`, {
     cookies: ownerCookies,

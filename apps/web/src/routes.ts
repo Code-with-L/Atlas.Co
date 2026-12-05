@@ -14,6 +14,7 @@ export const APP_ROUTES = {
   crmLists: '/crm/lists',
   pipelines: '/pipelines',
   tasks: '/tasks',
+  taskDetail: '/tasks/:id',
   activities: '/activities',
   agents: '/agents',
   workflows: '/workflows',

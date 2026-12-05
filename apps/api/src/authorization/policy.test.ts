@@ -58,6 +58,18 @@ test('members receive CRM read/create/update grants subject to explicit deny', (
   );
 });
 
+test('members receive work and dashboard reads subject to explicit deny', () => {
+  assert.equal(evaluate('member', undefined, 'user-1', 'work.read', []).allowed, true);
+  assert.equal(evaluate('member', undefined, 'user-1', 'work.create', []).allowed, true);
+  assert.equal(evaluate('member', undefined, 'user-1', 'dashboard.read', []).allowed, true);
+  assert.equal(
+    evaluate('owner', undefined, 'user-1', 'work.update', [
+      deny({ action: 'work.update', reason_code: 'work_denied' }),
+    ]).allowed,
+    false,
+  );
+});
+
 test('workspace membership does not widen organisation permissions', () => {
   const result = evaluate('member', 'admin', 'user-1', 'policy.manage', [], 'ws-a');
   assert.equal(result.allowed, false);

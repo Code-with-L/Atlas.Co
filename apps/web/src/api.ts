@@ -90,6 +90,42 @@ export interface CrmList {
   filter_definition: { recordType?: string; stage?: string; search?: string };
 }
 
+export interface Task {
+  id: string;
+  title: string;
+  description: string | null;
+  assignee_user_id: string | null;
+  due_date: string | null;
+  status: 'open' | 'completed';
+  related_record_id: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  overdue: boolean;
+}
+
+export interface Activity {
+  id: string;
+  activity_type: 'note' | 'call' | 'meeting' | 'email_logged';
+  summary: string;
+  actor_user_id: string;
+  occurred_at: string;
+  related_record_id: string | null;
+  actor_email?: string | null;
+  related_record_name?: string | null;
+}
+
+export interface DashboardSummary {
+  pipeline: {
+    available: boolean;
+    denied: boolean;
+    stages: Array<{ stage: string; count: number }>;
+  };
+  tasks: { available: boolean; denied: boolean; open: number; overdue: number };
+  activities: { available: boolean; denied: boolean; items: Activity[] };
+  executions: { available: boolean; reason: string; executions: unknown[] };
+}
+
 export interface OrganizationMembership {
   organization_id: string;
   user_id: string;
@@ -253,4 +289,27 @@ export const api = {
       { method: 'DELETE' },
       context,
     ),
+
+  tasks: (context: ContextHeaders, query: Record<string, string | number | boolean> = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) params.set(key, String(value));
+    const suffix = params.size ? `?${params.toString()}` : '';
+    return request<{ tasks: Task[]; total: number }>(`/work/tasks${suffix}`, {}, context);
+  },
+  task: (id: string, context: ContextHeaders) => request<Task>(`/work/tasks/${id}`, {}, context),
+  createTask: (body: Record<string, unknown>, context: ContextHeaders) =>
+    request<Task>('/work/tasks', { method: 'POST', body: JSON.stringify(body) }, context),
+  updateTask: (id: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<Task>(`/work/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(body) }, context),
+  completeTask: (id: string, context: ContextHeaders) =>
+    request<Task>(`/work/tasks/${id}/complete`, { method: 'POST' }, context),
+  activities: (context: ContextHeaders, relatedRecordId?: string) => {
+    const suffix = relatedRecordId ? `?relatedRecordId=${encodeURIComponent(relatedRecordId)}` : '';
+    return request<{ activities: Activity[] }>(`/work/activities${suffix}`, {}, context);
+  },
+  recordActivities: (recordId: string, context: ContextHeaders) =>
+    request<{ activities: Activity[] }>(`/work/records/${recordId}/activities`, {}, context),
+  createActivity: (body: Record<string, unknown>, context: ContextHeaders) =>
+    request<Activity>('/work/activities', { method: 'POST', body: JSON.stringify(body) }, context),
+  dashboard: (context: ContextHeaders) => request<DashboardSummary>('/dashboard', {}, context),
 };

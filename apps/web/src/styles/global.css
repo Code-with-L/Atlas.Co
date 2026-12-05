@@ -505,6 +505,17 @@ a {
   color: var(--atlas-color-text-secondary-accessible);
 }
 
+textarea {
+  font: inherit;
+  color: inherit;
+  padding: var(--atlas-space-3);
+  border: var(--atlas-border-interactive);
+  border-radius: var(--atlas-radius-md);
+  background: var(--atlas-color-surface);
+  max-width: 32rem;
+  min-height: 5rem;
+}
+
 select {
   font: inherit;
   color: inherit;

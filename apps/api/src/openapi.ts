@@ -111,6 +111,69 @@ export const openApiDocument = {
         responses: { '200': { description: 'List membership.' } },
       },
     },
+    '/v1/work/tasks': {
+      get: {
+        operationId: 'listTasks',
+        summary: 'List permitted tasks with derived overdue state.',
+        responses: { '200': { description: 'Tasks.' }, '403': { description: 'Access denied.' } },
+      },
+      post: {
+        operationId: 'createTask',
+        summary: 'Create a PD-09 task.',
+        responses: {
+          '201': { description: 'Task created.' },
+          '422': { description: 'Validation failed.' },
+        },
+      },
+    },
+    '/v1/work/tasks/{id}': {
+      get: {
+        operationId: 'getTask',
+        summary: 'Retrieve a permitted task.',
+        responses: { '200': { description: 'Task.' } },
+      },
+      patch: {
+        operationId: 'updateTask',
+        summary: 'Edit a permitted task.',
+        responses: { '200': { description: 'Task updated.' } },
+      },
+    },
+    '/v1/work/tasks/{id}/complete': {
+      post: {
+        operationId: 'completeTask',
+        summary: 'Complete a permitted task.',
+        responses: { '200': { description: 'Completed task.' } },
+      },
+    },
+    '/v1/work/activities': {
+      get: {
+        operationId: 'listActivities',
+        summary: 'List manually recorded activities chronologically.',
+        responses: { '200': { description: 'Activities.' } },
+      },
+      post: {
+        operationId: 'recordActivity',
+        summary: 'Record a note, call, meeting or logged email interaction.',
+        responses: { '201': { description: 'Activity recorded.' } },
+      },
+    },
+    '/v1/work/records/{id}/activities': {
+      get: {
+        operationId: 'recordActivityHistory',
+        summary: 'Chronological activity history for a related CRM record.',
+        responses: { '200': { description: 'Activity history.' } },
+      },
+    },
+    '/v1/dashboard': {
+      get: {
+        operationId: 'getDashboard',
+        summary: 'Four permission-filtered PD-10 dashboard areas.',
+        responses: {
+          '200': { description: 'Dashboard read model.' },
+          '403': { description: 'Access denied.' },
+        },
+      },
+    },
     '/health/live': {
       get: {
         operationId: 'getLiveness',

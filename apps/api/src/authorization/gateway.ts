@@ -17,6 +17,10 @@ const WORKSPACE_SPECIFIC_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'crm.read',
   'crm.create',
   'crm.update',
+  'work.read',
+  'work.create',
+  'work.update',
+  'dashboard.read',
 ]);
 
 export interface Scope {

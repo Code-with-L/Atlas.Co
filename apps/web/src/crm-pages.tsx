@@ -5,6 +5,7 @@ import { useContextHeaders } from './auth-context.js';
 import { AppShell } from './components/AppShell.js';
 import { Button, Card, DataTable, Field, StatePanel } from './components/ui.js';
 import { APP_ROUTES } from './routes.js';
+import { ActivityCard } from './work-pages.js';
 
 type Feedback = { message: string; reference: string | null } | null;
 
@@ -380,6 +381,7 @@ export function CrmRecordDetailPage(): JSX.Element {
               />
             )}
           </Card>
+          <ActivityCard recordId={id} context={context} />
         </>
       ) : null}
     </AppShell>

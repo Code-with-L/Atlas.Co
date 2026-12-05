@@ -86,6 +86,8 @@ function mockApi(options: { records?: unknown[]; denied?: boolean } = {}) {
         lists: [{ id: 'list-1', name: 'Onboarding', kind: 'managed', filter_definition: {} }],
       });
     }
+    if (url.includes('/work/records')) return json({ activities: [] });
+    if (url.includes('/work/activities')) return json({ activities: [] });
     if (url.includes('/crm/records')) {
       if (options.denied)
         return json(

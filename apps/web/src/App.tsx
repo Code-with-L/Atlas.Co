@@ -2,6 +2,7 @@ import { useEffect, useState, type JSX, type ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth-context.js';
 import { CrmListsPage, CrmRecordDetailPage, CrmRecordsPage, PipelinesPage } from './crm-pages.js';
+import { DashboardPage, TaskDetailPage, TasksPage } from './work-pages.js';
 import {
   AccessDeniedPage,
   AccountPage,
@@ -169,6 +170,30 @@ export function App(): JSX.Element {
           element={
             <RequireAuth>
               <PipelinesPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path={APP_ROUTES.dashboard}
+          element={
+            <RequireAuth>
+              <DashboardPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path={APP_ROUTES.tasks}
+          element={
+            <RequireAuth>
+              <TasksPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path={APP_ROUTES.taskDetail}
+          element={
+            <RequireAuth>
+              <TaskDetailPage />
             </RequireAuth>
           }
         />
