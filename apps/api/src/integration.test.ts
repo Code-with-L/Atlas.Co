@@ -635,6 +635,15 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
     'x-atlas-organization': organizationId,
     'x-atlas-workspace': workspaceId,
   };
+  const ownerClient = new pg.Client({ connectionString: database.ownerUrl });
+  await ownerClient.connect();
+  const ownerResult = await ownerClient.query<{ id: string }>(
+    `SELECT id FROM atlas_user WHERE subject = 'test-user'`,
+  );
+  const ownerUserId = ownerResult.rows[0]?.id;
+  await ownerClient.end();
+  assert.ok(ownerUserId);
+
   const record = await request('POST', '/v1/crm/records', {
     cookies: ownerCookies,
     headers: durableHeaders,
@@ -642,17 +651,27 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
   });
   assert.equal(record.status, 201, JSON.stringify(record.body));
   const resourceId = record.body.id as string;
-  const future = new Date(Date.now() + 3_600_000).toISOString();
   const operation = (overrides: Record<string, unknown> = {}) => ({
     operationType: 'crm.update',
     parameters: { name: 'Durable Relation' },
     resourceType: 'crm_record',
     resourceId,
     resourceVersion: '1',
-    decisionReference: 'approval:approval-1',
-    expiresAt: future,
     ...overrides,
   });
+  const workerContext = {
+    scope: { organizationId, workspaceId },
+    correlationId: 'd6-worker-check',
+  };
+  const countRows = async (query: string, params: unknown[]) =>
+    appDatabase!.withTenant(
+      organizationId,
+      { actorId: ownerUserId, correlationId: 'd6-evidence' },
+      async (client) => {
+        const result = await client.query<{ count: string }>(query, params);
+        return Number(result.rows[0]?.count ?? '0');
+      },
+    );
 
   const approval = await request('POST', '/v1/durable/approvals', {
     cookies: ownerCookies,
@@ -681,15 +700,40 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
   });
   assert.equal(conflictingReplay.status, 409);
 
-  const expired = await request('POST', '/v1/durable/approvals', {
+  const forged = await request('POST', '/v1/durable/approvals', {
     cookies: ownerCookies,
     headers: durableHeaders,
     body: {
-      operation: operation({ expiresAt: new Date(Date.now() - 60_000).toISOString() }),
-      idempotencyKey: 'approval-expired',
+      operation: operation({
+        decisionReference: 'approval:forged',
+        principalId: '00000000-0000-0000-0000-000000000099',
+        tenantId: '00000000-0000-0000-0000-000000000088',
+        workspaceId: '00000000-0000-0000-0000-000000000077',
+        expiresAt: new Date(Date.now() + 10 * 3_600_000).toISOString(),
+        status: 'approved',
+      }),
+      idempotencyKey: 'approval-forged',
     },
   });
+  assert.equal(forged.status, 422, 'clients cannot set server-owned binding fields');
+
+  const expired = await request('POST', '/v1/durable/approvals', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'approval-expired' },
+  });
   assert.equal(expired.status, 201);
+  // Expiry is server-owned; force it through the owner connection to verify
+  // that an expired approval can no longer be decided.
+  await appDatabase!.withTenant(
+    organizationId,
+    { actorId: ownerUserId, correlationId: 'd6-expiry' },
+    (client) =>
+      client.query(
+        `UPDATE wf_approval SET expires_at = now() - interval '1 minute' WHERE id = $1`,
+        [expired.body.id],
+      ),
+  );
   const expiredDecision = await request('POST', `/v1/durable/approvals/${expired.body.id}/decide`, {
     cookies: ownerCookies,
     headers: durableHeaders,
@@ -731,12 +775,125 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
   const executionId = execution.body.id as string;
   assert.equal(execution.body.status, 'approved');
 
+  // Idempotency is checked before approval consumption: the identical replay
+  // returns the original execution even though its approval is now consumed.
   const replayExecution = await request('POST', '/v1/durable/executions', {
     cookies: ownerCookies,
     headers: durableHeaders,
     body: { operation: operation(), idempotencyKey: 'exec-1', approvalId },
   });
-  assert.equal(replayExecution.status, 409, 'consumed approval cannot authorize another execution');
+  assert.equal(replayExecution.status, 201, JSON.stringify(replayExecution.body));
+  assert.equal(replayExecution.body.id, executionId);
+  assert.equal(replayExecution.body.status, 'approved');
+  const consumedApproval = await request('GET', `/v1/durable/approvals/${approvalId}`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+  });
+  assert.equal(consumedApproval.status, 200);
+  assert.equal(consumedApproval.body.status, 'consumed');
+  assert.ok(consumedApproval.body.consumed_at);
+  assert.equal(
+    await countRows(`SELECT count(*)::text AS count FROM wf_execution WHERE idempotency_key = $1`, [
+      'exec-1',
+    ]),
+    1,
+  );
+
+  const changedParameters = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: {
+      operation: operation({ parameters: { name: 'Changed' } }),
+      idempotencyKey: 'exec-1',
+      approvalId,
+    },
+  });
+  assert.equal(changedParameters.status, 409);
+
+  const changedVersion = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation({ resourceVersion: '2' }), idempotencyKey: 'exec-1', approvalId },
+  });
+  assert.equal(changedVersion.status, 409);
+
+  const secondApproval = await request('POST', '/v1/durable/approvals', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'approval-2' },
+  });
+  assert.equal(secondApproval.status, 201, JSON.stringify(secondApproval.body));
+  const decidedSecond = await request(
+    'POST',
+    `/v1/durable/approvals/${secondApproval.body.id}/decide`,
+    { cookies: ownerCookies, headers: durableHeaders, body: { decision: 'approved' } },
+  );
+  assert.equal(decidedSecond.status, 200);
+  const differentApproval = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: {
+      operation: operation(),
+      idempotencyKey: 'exec-1',
+      approvalId: secondApproval.body.id,
+    },
+  });
+  assert.equal(
+    differentApproval.status,
+    409,
+    'idempotency key cannot be reused with another approval',
+  );
+  const unconsumedSecond = await request('GET', `/v1/durable/approvals/${secondApproval.body.id}`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+  });
+  assert.equal(
+    unconsumedSecond.body.status,
+    'approved',
+    'conflict must roll back approval consumption',
+  );
+
+  const concurrentApproval = await request('POST', '/v1/durable/approvals', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'approval-concurrent' },
+  });
+  assert.equal(concurrentApproval.status, 201);
+  const decidedConcurrent = await request(
+    'POST',
+    `/v1/durable/approvals/${concurrentApproval.body.id}/decide`,
+    { cookies: ownerCookies, headers: durableHeaders, body: { decision: 'approved' } },
+  );
+  assert.equal(decidedConcurrent.status, 200);
+  const [concurrentA, concurrentB] = await Promise.all([
+    request('POST', '/v1/durable/executions', {
+      cookies: ownerCookies,
+      headers: durableHeaders,
+      body: {
+        operation: operation(),
+        idempotencyKey: 'exec-concurrent',
+        approvalId: concurrentApproval.body.id,
+      },
+    }),
+    request('POST', '/v1/durable/executions', {
+      cookies: ownerCookies,
+      headers: durableHeaders,
+      body: {
+        operation: operation(),
+        idempotencyKey: 'exec-concurrent',
+        approvalId: concurrentApproval.body.id,
+      },
+    }),
+  ]);
+  assert.equal(concurrentA.status, 201, JSON.stringify(concurrentA.body));
+  assert.equal(concurrentB.status, 201, JSON.stringify(concurrentB.body));
+  assert.equal(concurrentA.body.id, concurrentB.body.id);
+  assert.equal(
+    await countRows(`SELECT count(*)::text AS count FROM wf_execution WHERE idempotency_key = $1`, [
+      'exec-concurrent',
+    ]),
+    1,
+  );
 
   const idempotentExecution = await request('POST', '/v1/durable/executions', {
     cookies: ownerCookies,
@@ -753,22 +910,77 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
   assert.equal(idempotentReplay.status, 201);
   assert.equal(idempotentReplay.body.id, secondExecutionId);
 
-  const workerContext = {
-    scope: { organizationId: organizationId, workspaceId: workspaceId },
-    correlationId: 'd6-worker-check',
+  const forgedExecution = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: {
+      operation: operation({
+        decisionReference: 'approval:approval-1',
+        principalId: '00000000-0000-0000-0000-000000000099',
+        tenantId: '00000000-0000-0000-0000-000000000088',
+        workspaceId: '00000000-0000-0000-0000-000000000077',
+        expiresAt: new Date(Date.now() + 10 * 3_600_000).toISOString(),
+      }),
+      idempotencyKey: 'exec-forged',
+    },
+  });
+  assert.equal(forgedExecution.status, 422, 'execution binding fields are server-owned');
+
+  const viewedExecution = await request('GET', `/v1/durable/executions/${executionId}`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+  });
+  assert.equal(viewedExecution.status, 200);
+  const executionRecord = viewedExecution.body.execution as {
+    requested_by: string;
+    principal_id: string;
   };
-  const claimedFirst = await svc.claimExecution(workerContext, 'worker-a', 30);
-  const claimedSecond = await svc.claimExecution(workerContext, 'worker-b', 30);
+  assert.equal(executionRecord.requested_by, ownerUserId, 'approval requester is preserved');
+  assert.equal(executionRecord.principal_id, ownerUserId);
+  const humanExecution = await request('GET', `/v1/durable/executions/${secondExecutionId}`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+  });
+  assert.equal(
+    (humanExecution.body.execution as { requested_by: string }).requested_by,
+    ownerUserId,
+    'human requester is not replaced by the worker identity',
+  );
+
+  const claimedFirst = await svc.claimExecution(workerContext, 'worker-a', 300);
   assert.ok(claimedFirst);
-  if (claimedSecond) assert.notEqual(claimedSecond.id, claimedFirst.id);
-  assert.equal(await svc.claimExecution(workerContext, 'worker-c', 30), null);
+  assert.equal(claimedFirst.id, executionId);
+  assert.ok(claimedFirst.lease_token);
+  const afterClaim = await request('GET', `/v1/durable/executions/${executionId}`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+  });
+  const claimTransition = (
+    afterClaim.body.transitions as Array<{ from_status: string; to_status: string }>
+  ).find((item) => item.to_status === 'running');
+  assert.equal(claimTransition?.from_status, 'approved', 'claim records the real previous state');
+  const claimedSecond = await svc.claimExecution(workerContext, 'worker-b', 300);
+  if (claimedSecond) {
+    assert.notEqual(claimedSecond.id, claimedFirst.id);
+    assert.ok(claimedSecond.lease_token);
+    await svc.transitionExecution(workerContext, claimedSecond.id, {
+      toStatus: 'completed',
+      leaseToken: claimedSecond.lease_token ?? '',
+    });
+  }
 
   await assert.rejects(
-    () => svc.transitionExecution(workerContext, claimedFirst.id, { toStatus: 'queued' }),
+    () => svc.transitionExecution(workerContext, executionId, { toStatus: 'queued' }),
     (error: unknown) => (error as { status?: number }).status === 409,
   );
-  const completed = await svc.transitionExecution(workerContext, claimedFirst.id, {
+  await assert.rejects(
+    () => svc.transitionExecution(workerContext, executionId, { toStatus: 'completed' }),
+    (error: unknown) => (error as { status?: number }).status === 409,
+    'a stale transition without a lease token is rejected',
+  );
+  const completed = await svc.transitionExecution(workerContext, executionId, {
     toStatus: 'completed',
+    leaseToken: claimedFirst.lease_token ?? '',
     outcome: { result: 'ok' },
   });
   assert.equal(completed.status, 'completed');
@@ -787,15 +999,34 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
   });
   assert.equal(cancel.status, 200);
   assert.equal((cancel.body as { status: string }).status, 'cancel_requested');
-  const claimedAfterCancel = await svc.claimExecution(workerContext, 'worker-d', 30);
+  const claimedAfterCancel = await svc.claimExecution(workerContext, 'worker-d', 300);
   assert.equal(claimedAfterCancel?.id === cancelTargetId, false);
 
-  const outbox = await svc.publishOutbox(workerContext, 'relay-a', 30);
-  assert.ok(outbox.length >= 1);
-  await svc.markPublished(workerContext, outbox[0]?.id ?? '');
-  const outboxAfter = await svc.publishOutbox(workerContext, 'relay-b', 30);
-  assert.ok(!outboxAfter.some((item) => item.id === outbox[0]?.id));
+  // Outbox: expired claim, reclaim by another worker, stale acknowledgement rejected.
+  const claimedA = await svc.publishOutbox(workerContext, 'relay-a', 0, 100);
+  assert.ok(claimedA.length >= 1);
+  const eventA = claimedA[0];
+  assert.ok(eventA && eventA.lease_token);
+  const claimedB = await svc.publishOutbox(workerContext, 'relay-b', 300, 100);
+  const eventB = claimedB.find((item) => item.id === eventA.id);
+  assert.ok(eventB && eventB.lease_token);
+  assert.notEqual(eventA.lease_token, eventB.lease_token);
+  assert.equal(eventB.attempts, eventA.attempts + 1, 'reclaim preserves attempt history');
+  await assert.rejects(
+    () => svc.markPublished(workerContext, eventA.id, eventA.lease_token ?? ''),
+    (error: unknown) => (error as { status?: number }).status === 409,
+  );
+  await assert.rejects(
+    () => svc.failPublish(workerContext, eventA.id, eventA.lease_token ?? '', 'stale'),
+    (error: unknown) => (error as { status?: number }).status === 409,
+  );
+  await svc.markPublished(workerContext, eventB.id, eventB.lease_token ?? '');
+  const otherClaim = claimedB.find((item) => item.id !== eventA.id);
+  if (otherClaim && otherClaim.lease_token) {
+    await svc.failPublish(workerContext, otherClaim.id, otherClaim.lease_token, 'retry');
+  }
 
+  // Inbox: duplicate delivery is harmless; a reclaimed worker cannot complete.
   const received = await svc.receiveInbox(workerContext, {
     eventId: 'event-d6-1',
     consumer: 'atlas-test',
@@ -808,52 +1039,117 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
     payload: { executionId },
   });
   assert.equal(duplicate, null);
-  const inboxClaim = await svc.claimInbox(workerContext, 'atlas-test', 'consumer-a', 30);
-  assert.equal(inboxClaim?.id, received?.id);
-  await svc.completeInbox(workerContext, received?.id ?? '');
+  const inboxA = await svc.claimInbox(workerContext, 'atlas-test', 'consumer-a', 0);
+  assert.equal(inboxA?.id, received.id);
+  assert.ok(inboxA?.lease_token);
+  const inboxB = await svc.claimInbox(workerContext, 'atlas-test', 'consumer-b', 300);
+  assert.equal(inboxB?.id, received.id);
+  assert.ok(inboxB?.lease_token);
+  assert.notEqual(inboxA?.lease_token, inboxB?.lease_token);
+  await assert.rejects(
+    () => svc.completeInbox(workerContext, received.id, inboxA?.lease_token ?? ''),
+    (error: unknown) => (error as { status?: number }).status === 409,
+  );
+  await svc.completeInbox(workerContext, received.id, inboxB?.lease_token ?? '');
 
   const failed = await svc.receiveInbox(workerContext, {
     eventId: 'event-d6-poison',
     consumer: 'atlas-test',
     payload: { poison: true },
   });
+  assert.ok(failed);
   for (let attempt = 0; attempt < 5; attempt++) {
-    const poisonClaim = await svc.claimInbox(workerContext, 'atlas-test', 'consumer-a', 0);
-    if (poisonClaim && poisonClaim.id === failed?.id) {
-      await svc.failInbox(workerContext, poisonClaim.id, 'poison');
+    const poisonClaim = await svc.claimInbox(workerContext, 'atlas-test', 'consumer-a', 30);
+    if (poisonClaim && poisonClaim.id === failed.id && poisonClaim.lease_token) {
+      await svc.failInbox(workerContext, poisonClaim.id, poisonClaim.lease_token, 'poison');
     }
   }
-
-  await svc.transitionExecution(workerContext, secondExecutionId, { toStatus: 'queued' });
-  const running = await svc.claimExecution(workerContext, 'worker-e', 30);
-  assert.equal(running?.id, secondExecutionId);
-  await svc.transitionExecution(workerContext, secondExecutionId, { toStatus: 'unknown' });
-  const reconciled = await request(
-    'POST',
-    `/v1/durable/executions/${secondExecutionId}/reconcile`,
-    {
-      cookies: ownerCookies,
-      headers: durableHeaders,
-      body: { resolution: 'reconciled', detail: { outcome: 'confirmed' } },
-    },
+  assert.equal(
+    await countRows(
+      `SELECT count(*)::text AS count FROM wf_inbox WHERE id = $1 AND status = 'dead_letter'`,
+      [failed.id],
+    ),
+    1,
   );
+
+  // A crashed worker leaves an expired running lease; recovery must move it to
+  // UNKNOWN with reconciliation and must not retry the uncertain operation.
+  const recoverTarget = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'exec-recover' },
+  });
+  assert.equal(recoverTarget.status, 201, JSON.stringify(recoverTarget.body));
+  const recoverId = recoverTarget.body.id as string;
+  await svc.transitionExecution(workerContext, recoverId, { toStatus: 'queued' });
+  const crashed = await svc.claimExecution(workerContext, 'worker-crashed', 0);
+  assert.equal(crashed?.id, recoverId);
+  const recovered = await svc.recoverExpiredExecutions(workerContext);
+  assert.equal(recovered.find((item) => item.id === recoverId)?.status, 'unknown');
+  assert.equal(
+    (await svc.recoverExpiredExecutions(workerContext)).some((item) => item.id === recoverId),
+    false,
+    'duplicate recovery is a no-op',
+  );
+  assert.equal(
+    await countRows(
+      `SELECT count(*)::text AS count FROM wf_reconciliation
+       WHERE execution_id = $1 AND reason = 'lease_expired'`,
+      [recoverId],
+    ),
+    1,
+  );
+
+  // An active, unexpired lease cannot be recovered by another worker.
+  const activeTarget = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'exec-active' },
+  });
+  assert.equal(activeTarget.status, 201);
+  const activeId = activeTarget.body.id as string;
+  await svc.transitionExecution(workerContext, activeId, { toStatus: 'queued' });
+  const activeClaim = await svc.claimExecution(workerContext, 'worker-active', 300);
+  assert.equal(activeClaim?.id, activeId);
+  assert.equal(
+    (await svc.recoverExpiredExecutions(workerContext)).some((item) => item.id === activeId),
+    false,
+  );
+  await svc.transitionExecution(workerContext, activeId, {
+    toStatus: 'completed',
+    leaseToken: activeClaim?.lease_token ?? '',
+  });
+
+  const reconciled = await request('POST', `/v1/durable/executions/${recoverId}/reconcile`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { resolution: 'reconciled', detail: { outcome: 'confirmed' } },
+  });
   assert.equal(reconciled.status, 200, JSON.stringify(reconciled.body));
 
   const auditLog = await request('GET', `/v1/organizations/${organizationId}/audit`, {
     cookies: ownerCookies,
     headers: { 'x-atlas-organization': organizationId },
   });
-  const auditActions = (auditLog.body.events as Array<{ action: string }>).map(
-    (item) => item.action,
-  );
+  const auditEvents = auditLog.body.events as Array<{
+    action: string;
+    detail?: { requesterId?: string; executorId?: string };
+  }>;
+  const auditActions = auditEvents.map((item) => item.action);
   for (const action of [
     'approval.requested',
     'approval.decided',
     'execution.created',
+    'execution.claimed',
     'execution.transition',
+    'execution.recovered',
+    'execution.reconciled',
   ]) {
     assert.ok(auditActions.includes(action), `missing audit event ${action}`);
   }
+  const claimEvent = auditEvents.find((item) => item.action === 'execution.claimed');
+  assert.equal(claimEvent?.detail?.requesterId, ownerUserId);
+  assert.equal(claimEvent?.detail?.executorId, '00000000-0000-0000-0000-000000000001');
 
   const otherOrg = await request('POST', '/v1/organizations', {
     cookies: ownerCookies,

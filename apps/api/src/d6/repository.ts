@@ -1,4 +1,5 @@
 import type { Queryable } from '../db/database.js';
+import { WORKER_PRINCIPAL_ID } from '../identity/principal.js';
 
 export interface Scope {
   organizationId: string;
@@ -43,7 +44,11 @@ export interface ApprovalRow {
 
 export interface ExecutionRow {
   id: string;
+  organization_id: string;
+  workspace_id: string;
   principal_id: string;
+  requested_by: string;
+  executor_id: string | null;
   operation_type: string;
   operation_fingerprint: string;
   fingerprint_input: Record<string, unknown>;
@@ -53,11 +58,15 @@ export interface ExecutionRow {
   failure_class: 'transient' | 'permanent' | null;
   attempt: number;
   lease_owner: string | null;
+  lease_token: string | null;
   lease_expires_at: Date | null;
   last_error: string | null;
   outcome: Record<string, unknown> | null;
+  from_status?: ExecutionStatus;
   created_at: Date;
   updated_at: Date;
+  started_at: Date | null;
+  completed_at: Date | null;
 }
 
 export interface OutboxRow {
@@ -70,6 +79,7 @@ export interface OutboxRow {
   status: 'pending' | 'claimed' | 'published' | 'dead_letter';
   attempts: number;
   lease_owner: string | null;
+  lease_token: string | null;
   lease_expires_at: Date | null;
   published_at: Date | null;
 }
@@ -83,6 +93,7 @@ export interface InboxRow {
   status: 'received' | 'processing' | 'completed' | 'failed' | 'dead_letter';
   attempts: number;
   lease_owner: string | null;
+  lease_token: string | null;
   lease_expires_at: Date | null;
   completed_at: Date | null;
 }
@@ -155,6 +166,18 @@ export async function getApproval(
   return result.rows[0] ?? null;
 }
 
+export async function getApprovalByKey(
+  client: Queryable,
+  scope: Scope,
+  key: string,
+): Promise<ApprovalRow | null> {
+  const result = await client.query<ApprovalRow>(
+    `SELECT * FROM wf_approval WHERE organization_id = $1 AND workspace_id = $2 AND idempotency_key = $3`,
+    [scope.organizationId, scope.workspaceId, key],
+  );
+  return result.rows[0] ?? null;
+}
+
 export async function listApprovals(
   client: Queryable,
   scope: Scope,
@@ -215,6 +238,7 @@ export async function insertExecution(
   client: Queryable,
   scope: Scope,
   input: {
+    requestedBy: string;
     principalId: string;
     operationType: string;
     fingerprint: string;
@@ -226,15 +250,16 @@ export async function insertExecution(
 ): Promise<ExecutionRow | null> {
   const result = await client.query<ExecutionRow>(
     `INSERT INTO wf_execution (
-       organization_id, workspace_id, principal_id, operation_type, operation_fingerprint,
-       fingerprint_input, idempotency_key, approval_id, status
-     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)
+       organization_id, workspace_id, principal_id, requested_by, operation_type,
+       operation_fingerprint, fingerprint_input, idempotency_key, approval_id, status
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
      ON CONFLICT (organization_id, workspace_id, idempotency_key) DO NOTHING
      RETURNING *`,
     [
       scope.organizationId,
       scope.workspaceId,
       input.principalId,
+      input.requestedBy,
       input.operationType,
       input.fingerprint,
       JSON.stringify(input.fingerprintInput),
@@ -254,6 +279,18 @@ export async function getExecution(
   const result = await client.query<ExecutionRow>(
     `SELECT * FROM wf_execution WHERE organization_id = $1 AND workspace_id = $2 AND id = $3`,
     [scope.organizationId, scope.workspaceId, id],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function getExecutionByKey(
+  client: Queryable,
+  scope: Scope,
+  key: string,
+): Promise<ExecutionRow | null> {
+  const result = await client.query<ExecutionRow>(
+    `SELECT * FROM wf_execution WHERE organization_id = $1 AND workspace_id = $2 AND idempotency_key = $3`,
+    [scope.organizationId, scope.workspaceId, key],
   );
   return result.rows[0] ?? null;
 }
@@ -278,6 +315,10 @@ export const TERMINAL_STATUSES: readonly ExecutionStatus[] = [
   'dead_letter',
 ];
 
+/**
+ * Atomic update + history. The previous status is captured by a locked CTE in
+ * the same statement, so the recorded transition cannot drift from the update.
+ */
 export async function transitionExecution(
   client: Queryable,
   scope: Scope,
@@ -289,49 +330,51 @@ export async function transitionExecution(
   failureClass: 'transient' | 'permanent' | null,
   outcome: Record<string, unknown> | null,
 ): Promise<ExecutionRow | null> {
-  const before = await getExecution(client, scope, id);
-  const values: unknown[] = [
-    scope.organizationId,
-    scope.workspaceId,
-    id,
-    expected ?? [],
-    to,
-    failureClass,
-    outcome ? JSON.stringify(outcome) : null,
-    reason,
-  ];
   const result = await client.query<ExecutionRow>(
-    `UPDATE wf_execution SET status = $5,
-       failure_class = $6,
-       outcome = COALESCE($7::jsonb, outcome),
-       last_error = COALESCE($8, last_error),
-       updated_at = now(),
-       started_at = CASE WHEN $5 = 'running' AND started_at IS NULL THEN now() ELSE started_at END,
-       completed_at = CASE WHEN $5 IN ('completed','failed','cancelled','dead_letter') THEN now() ELSE completed_at END
-     WHERE organization_id = $1 AND workspace_id = $2 AND id = $3
-       AND (cardinality($4::text[]) = 0 OR status = ANY($4::text[]))
-     RETURNING *`,
-    values,
-  );
-  const row = result.rows[0] ?? null;
-  if (row) {
-    await client.query(
-      `INSERT INTO wf_execution_transition
+    `WITH current AS (
+       SELECT id, status AS from_status
+       FROM wf_execution
+       WHERE organization_id = $1 AND workspace_id = $2 AND id = $3
+         AND (cardinality($4::text[]) = 0 OR status = ANY($4::text[]))
+       FOR UPDATE
+     ),
+     updated AS (
+       UPDATE wf_execution e
+       SET status = $5,
+           failure_class = $6,
+           outcome = COALESCE($7::jsonb, e.outcome),
+           last_error = COALESCE($8, e.last_error),
+           updated_at = now(),
+           started_at = CASE WHEN $5 = 'running' AND e.started_at IS NULL THEN now() ELSE e.started_at END,
+           completed_at = CASE WHEN $5 IN ('completed','failed','cancelled','dead_letter') THEN now() ELSE e.completed_at END,
+           lease_owner = CASE WHEN $5 IN ('completed','failed','cancelled','dead_letter','unknown') THEN NULL ELSE e.lease_owner END,
+           lease_token = CASE WHEN $5 IN ('completed','failed','cancelled','dead_letter','unknown') THEN NULL ELSE e.lease_token END,
+           lease_expires_at = CASE WHEN $5 IN ('completed','failed','cancelled','dead_letter','unknown') THEN NULL ELSE e.lease_expires_at END
+       FROM current c
+       WHERE e.id = c.id
+       RETURNING e.*, c.from_status
+     ),
+     history AS (
+       INSERT INTO wf_execution_transition
          (organization_id, workspace_id, execution_id, from_status, to_status, actor_id, reason, detail)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
-      [
-        scope.organizationId,
-        scope.workspaceId,
-        id,
-        before?.status ?? row.status,
-        to,
-        actorId,
-        reason,
-        JSON.stringify({ failureClass }),
-      ],
-    );
-  }
-  return row;
+       SELECT $1, $2, id, from_status, $5, $9::uuid, $8, jsonb_build_object('failureClass', $6)
+       FROM updated
+       RETURNING id
+     )
+     SELECT * FROM updated`,
+    [
+      scope.organizationId,
+      scope.workspaceId,
+      id,
+      expected ?? [],
+      to,
+      failureClass,
+      outcome ? JSON.stringify(outcome) : null,
+      reason,
+      actorId,
+    ],
+  );
+  return result.rows[0] ?? null;
 }
 
 export async function listTransitions(
@@ -348,6 +391,7 @@ export async function listTransitions(
   return result.rows;
 }
 
+/** Claim with an atomic, unique lease token and the real previous status. */
 export async function claimExecution(
   client: Queryable,
   scope: Scope,
@@ -355,35 +399,100 @@ export async function claimExecution(
   leaseSeconds: number,
 ): Promise<ExecutionRow | null> {
   const result = await client.query<ExecutionRow>(
-    `UPDATE wf_execution SET status = 'running', lease_owner = $3,
-       lease_expires_at = now() + ($4 * interval '1 second'), attempt = attempt + 1,
-       started_at = COALESCE(started_at, now()), updated_at = now()
-     WHERE id = (
-       SELECT id FROM wf_execution
+    `WITH candidate AS (
+       SELECT id, status AS from_status
+       FROM wf_execution
        WHERE organization_id = $1 AND workspace_id = $2
          AND status IN ('queued','approved')
-         AND status <> 'cancel_requested'
          AND (lease_expires_at IS NULL OR lease_expires_at <= now())
-       ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
-     ) RETURNING *`,
-    [scope.organizationId, scope.workspaceId, leaseOwner, leaseSeconds],
-  );
-  const row = result.rows[0] ?? null;
-  if (row) {
-    await client.query(
-      `INSERT INTO wf_execution_transition
+       ORDER BY created_at, id
+       FOR UPDATE SKIP LOCKED LIMIT 1
+     ),
+     claimed AS (
+       UPDATE wf_execution e
+       SET status = 'running',
+           lease_owner = $3,
+           lease_token = gen_random_uuid(),
+           lease_expires_at = now() + ($4 * interval '1 second'),
+           attempt = e.attempt + 1,
+           executor_id = $5::uuid,
+           started_at = COALESCE(e.started_at, now()),
+           updated_at = now()
+       FROM candidate c
+       WHERE e.id = c.id
+       RETURNING e.*, c.from_status
+     ),
+     history AS (
+       INSERT INTO wf_execution_transition
          (organization_id, workspace_id, execution_id, from_status, to_status, actor_id, reason, detail)
-       VALUES ($1,$2,$3,'queued','running',$4,NULL,$5::jsonb)`,
-      [
-        scope.organizationId,
-        scope.workspaceId,
-        row.id,
-        '00000000-0000-0000-0000-000000000001',
-        JSON.stringify({ leaseOwner }),
-      ],
+       SELECT $1, $2, id, from_status, 'running', $5::uuid, NULL,
+              jsonb_build_object('leaseOwner', $3, 'leaseToken', e.lease_token)
+       FROM claimed e
+       RETURNING id
+     )
+     SELECT * FROM claimed`,
+    [scope.organizationId, scope.workspaceId, leaseOwner, leaseSeconds, WORKER_PRINCIPAL_ID],
+  );
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Move expired running executions to UNKNOWN with durable reconciliation and
+ * history. Active leases are never selected; duplicate recovery is a no-op.
+ */
+export async function recoverExpiredExecutions(
+  client: Queryable,
+  scope: Scope,
+  actorId: string,
+  limit: number,
+): Promise<ExecutionRow[]> {
+  const candidates = await client.query<{ id: string }>(
+    `SELECT id FROM wf_execution
+     WHERE organization_id = $1 AND workspace_id = $2
+       AND status = 'running'
+       AND lease_expires_at IS NOT NULL
+       AND lease_expires_at <= now()
+     ORDER BY lease_expires_at, id
+     FOR UPDATE SKIP LOCKED LIMIT $3`,
+    [scope.organizationId, scope.workspaceId, limit],
+  );
+  const recovered: ExecutionRow[] = [];
+  for (const candidate of candidates.rows) {
+    const result = await client.query<ExecutionRow>(
+      `WITH updated AS (
+         UPDATE wf_execution
+         SET status = 'unknown',
+             lease_owner = NULL,
+             lease_token = NULL,
+             lease_expires_at = NULL,
+             updated_at = now()
+         WHERE organization_id = $1 AND workspace_id = $2 AND id = $3
+           AND status = 'running'
+           AND lease_expires_at IS NOT NULL AND lease_expires_at <= now()
+         RETURNING *
+       ),
+       history AS (
+         INSERT INTO wf_execution_transition
+           (organization_id, workspace_id, execution_id, from_status, to_status, actor_id, reason, detail)
+         SELECT $1, $2, id, 'running', 'unknown', $4::uuid, 'lease_expired',
+                jsonb_build_object('recovery', true)
+         FROM updated
+         RETURNING id
+       ),
+       reconciliation AS (
+         INSERT INTO wf_reconciliation
+           (organization_id, workspace_id, execution_id, reason)
+         SELECT $1, $2, id, 'lease_expired' FROM updated
+         ON CONFLICT (organization_id, workspace_id, execution_id, reason) DO NOTHING
+         RETURNING id
+       )
+       SELECT * FROM updated`,
+      [scope.organizationId, scope.workspaceId, candidate.id, actorId],
     );
+    const row = result.rows[0];
+    if (row) recovered.push(row);
   }
-  return row;
+  return recovered;
 }
 
 export async function enqueueOutbox(
@@ -425,6 +534,7 @@ export async function claimOutbox(
 ): Promise<OutboxRow[]> {
   const result = await client.query<OutboxRow>(
     `UPDATE wf_outbox SET status = 'claimed', lease_owner = $1,
+       lease_token = gen_random_uuid(),
        lease_expires_at = now() + ($2 * interval '1 second'), attempts = attempts + 1
      WHERE id IN (
        SELECT id FROM wf_outbox
@@ -439,22 +549,35 @@ export async function claimOutbox(
   return result.rows;
 }
 
-export async function markOutboxPublished(client: Queryable, id: string): Promise<void> {
-  await client.query(
-    `UPDATE wf_outbox SET status = 'published', published_at = now(), lease_owner = NULL, lease_expires_at = NULL
-     WHERE id = $1`,
-    [id],
+/** Fenced acknowledgement: only the current, unexpired claim owner may mutate. */
+export async function markOutboxPublished(
+  client: Queryable,
+  id: string,
+  leaseToken: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE wf_outbox SET status = 'published', published_at = now(),
+       lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+     WHERE id = $1 AND lease_token = $2::uuid AND lease_expires_at > now() AND status = 'claimed'`,
+    [id, leaseToken],
   );
+  return (result.rowCount ?? 0) === 1;
 }
 
-export async function failOutbox(client: Queryable, id: string, error: string): Promise<void> {
-  await client.query(
+export async function failOutbox(
+  client: Queryable,
+  id: string,
+  leaseToken: string,
+  error: string,
+): Promise<boolean> {
+  const result = await client.query(
     `UPDATE wf_outbox SET status = CASE WHEN attempts >= 5 THEN 'dead_letter' ELSE 'pending' END,
-       lease_owner = NULL, lease_expires_at = NULL, last_error = $2,
+       lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, last_error = $3,
        available_at = now() + (LEAST(attempts, 4) * interval '1 second')
-     WHERE id = $1`,
-    [id, error],
+     WHERE id = $1 AND lease_token = $2::uuid AND lease_expires_at > now() AND status = 'claimed'`,
+    [id, leaseToken, error],
   );
+  return (result.rowCount ?? 0) === 1;
 }
 
 export async function receiveInbox(
@@ -506,6 +629,7 @@ export async function claimInbox(
 ): Promise<InboxRow | null> {
   const result = await client.query<InboxRow>(
     `UPDATE wf_inbox SET status = 'processing', lease_owner = $4,
+       lease_token = gen_random_uuid(),
        lease_expires_at = now() + ($5 * interval '1 second'), attempts = attempts + 1
      WHERE id = (
        SELECT id FROM wf_inbox
@@ -519,20 +643,33 @@ export async function claimInbox(
   return result.rows[0] ?? null;
 }
 
-export async function completeInbox(client: Queryable, id: string): Promise<void> {
-  await client.query(
-    `UPDATE wf_inbox SET status = 'completed', completed_at = now(), lease_owner = NULL,
-       lease_expires_at = NULL WHERE id = $1`,
-    [id],
+export async function completeInbox(
+  client: Queryable,
+  id: string,
+  leaseToken: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE wf_inbox SET status = 'completed', completed_at = now(),
+       lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+     WHERE id = $1 AND lease_token = $2::uuid AND lease_expires_at > now() AND status = 'processing'`,
+    [id, leaseToken],
   );
+  return (result.rowCount ?? 0) === 1;
 }
 
-export async function failInbox(client: Queryable, id: string, error: string): Promise<void> {
-  await client.query(
+export async function failInbox(
+  client: Queryable,
+  id: string,
+  leaseToken: string,
+  error: string,
+): Promise<boolean> {
+  const result = await client.query(
     `UPDATE wf_inbox SET status = CASE WHEN attempts >= 5 THEN 'dead_letter' ELSE 'failed' END,
-       lease_owner = NULL, lease_expires_at = NULL, last_error = $2 WHERE id = $1`,
-    [id, error],
+       lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, last_error = $3
+     WHERE id = $1 AND lease_token = $2::uuid AND lease_expires_at > now() AND status = 'processing'`,
+    [id, leaseToken, error],
   );
+  return (result.rowCount ?? 0) === 1;
 }
 
 export async function insertReconciliation(

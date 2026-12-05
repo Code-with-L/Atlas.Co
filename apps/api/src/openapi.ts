@@ -182,10 +182,20 @@ export const openApiDocument = {
       },
       post: {
         operationId: 'requestApproval',
-        summary: 'Create an exact-operation-bound approval request.',
+        summary:
+          'Create an exact-operation-bound approval request. Principal, tenant, workspace, decision reference and expiry are server-owned and must not be supplied.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/DurableApprovalRequest' },
+            },
+          },
+        },
         responses: {
           '201': { description: 'Approval created.' },
           '409': { description: 'Conflicting idempotency key.' },
+          '422': { description: 'Client attempted to override a server-owned binding field.' },
         },
       },
     },
@@ -204,8 +214,21 @@ export const openApiDocument = {
       },
       post: {
         operationId: 'initiateExecution',
-        summary: 'Idempotently initiate an execution, optionally consuming an approval.',
-        responses: { '201': { description: 'Execution created or replayed.' } },
+        summary:
+          'Idempotently initiate an execution, optionally consuming an approval. Replaying an identical request returns the original execution without re-consuming its approval. Binding fields are server-owned.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/DurableExecutionRequest' },
+            },
+          },
+        },
+        responses: {
+          '201': { description: 'Execution created or replayed.' },
+          '409': { description: 'Idempotency key or approval identity conflict.' },
+          '422': { description: 'Client attempted to override a server-owned binding field.' },
+        },
       },
     },
     '/v1/durable/executions/{id}/cancel': {
@@ -289,6 +312,44 @@ export const openApiDocument = {
           stage: { type: 'string', nullable: true },
           close_date: { type: 'string', nullable: true },
           lead_status: { type: 'string', enum: ['open', 'converted'], nullable: true },
+        },
+      },
+      OperationIntent: {
+        type: 'object',
+        description:
+          'Caller-owned operation intent only. principalId, tenantId, workspaceId, decisionReference and expiresAt are server-owned and rejected if supplied.',
+        required: ['operationType', 'parameters', 'resourceType', 'resourceId', 'resourceVersion'],
+        additionalProperties: false,
+        properties: {
+          operationType: { type: 'string' },
+          parameters: { type: 'object' },
+          resourceType: { type: 'string' },
+          resourceId: { type: 'string', format: 'uuid' },
+          resourceVersion: { type: 'string' },
+          agentId: { type: 'string', format: 'uuid' },
+          agentVersion: { type: 'string' },
+          toolId: { type: 'string', format: 'uuid' },
+          toolVersion: { type: 'string' },
+        },
+      },
+      DurableApprovalRequest: {
+        type: 'object',
+        required: ['operation', 'idempotencyKey'],
+        additionalProperties: false,
+        properties: {
+          operation: { $ref: '#/components/schemas/OperationIntent' },
+          idempotencyKey: { type: 'string' },
+          reason: { type: 'string' },
+        },
+      },
+      DurableExecutionRequest: {
+        type: 'object',
+        required: ['operation', 'idempotencyKey'],
+        additionalProperties: false,
+        properties: {
+          operation: { $ref: '#/components/schemas/OperationIntent' },
+          idempotencyKey: { type: 'string' },
+          approvalId: { type: 'string', format: 'uuid' },
         },
       },
       ApiError: {

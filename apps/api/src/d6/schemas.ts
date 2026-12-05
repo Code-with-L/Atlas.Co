@@ -4,18 +4,18 @@ const uuid = z.string().uuid();
 const text = (max: number) => z.string().trim().min(1).max(max);
 const isoDate = z.string().datetime();
 
-export const operationSpecSchema = z
+/**
+ * Operation intent accepted from clients. Principal, tenant, workspace,
+ * authorization decision reference and expiry are server-owned and are
+ * rejected by `.strict()` if a client attempts to supply them.
+ */
+export const operationIntentSchema = z
   .object({
     operationType: text(120),
     parameters: z.record(z.string(), z.unknown()),
     resourceType: text(120),
     resourceId: uuid,
     resourceVersion: text(120),
-    decisionReference: text(200),
-    principalId: uuid.optional(),
-    tenantId: uuid.optional(),
-    workspaceId: uuid.optional(),
-    expiresAt: isoDate,
     agentId: uuid.optional(),
     agentVersion: text(80).optional(),
     toolId: uuid.optional(),
@@ -25,7 +25,7 @@ export const operationSpecSchema = z
 
 export const approvalCreateSchema = z
   .object({
-    operation: operationSpecSchema,
+    operation: operationIntentSchema,
     idempotencyKey: text(200),
     reason: z.string().trim().max(500).optional(),
   })
@@ -40,14 +40,14 @@ export const approvalDecisionSchema = z
 
 export const approvalConsumeSchema = z
   .object({
-    operation: operationSpecSchema,
+    operation: operationIntentSchema,
     executionId: uuid.optional(),
   })
   .strict();
 
 export const executionCreateSchema = z
   .object({
-    operation: operationSpecSchema,
+    operation: operationIntentSchema,
     idempotencyKey: text(200),
     approvalId: uuid.optional(),
   })
@@ -67,6 +67,7 @@ export const executionTransitionSchema = z
       'unknown',
       'dead_letter',
     ]),
+    leaseToken: uuid.optional(),
     reason: z.string().trim().max(500).optional(),
     failureClass: z.enum(['transient', 'permanent']).optional(),
     outcome: z.record(z.string(), z.unknown()).optional(),

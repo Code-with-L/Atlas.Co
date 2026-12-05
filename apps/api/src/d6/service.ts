@@ -8,7 +8,14 @@ import type { Action } from '../authorization/policy.js';
 import type { Database, Queryable } from '../db/database.js';
 import { conflict, forbidden, notFound } from '../http/errors.js';
 import { SYSTEM_PRINCIPAL_ID, WORKER_PRINCIPAL_ID, type Principal } from '../identity/principal.js';
-import { operationFingerprint, type OperationSpec } from './fingerprint.js';
+import {
+  approvalBindingReference,
+  buildCanonicalOperation,
+  executionBindingReference,
+  operationFingerprint,
+  type CanonicalOperation,
+  type OperationIntent,
+} from './fingerprint.js';
 import {
   claimExecution,
   claimInbox,
@@ -21,7 +28,9 @@ import {
   failInbox,
   failOutbox,
   getApproval,
+  getApprovalByKey,
   getExecution,
+  getExecutionByKey,
   insertApproval,
   insertExecution,
   insertReconciliation,
@@ -30,6 +39,7 @@ import {
   listTransitions,
   markOutboxPublished,
   receiveInbox,
+  recoverExpiredExecutions,
   resolveReconciliation,
   TERMINAL_STATUSES,
   transitionExecution,
@@ -44,6 +54,9 @@ export interface D6Context {
   scope: GatewayScope;
   correlationId: string;
 }
+
+/** D.6 infrastructure default for server-owned approval expiry; not a product numeric decision. */
+export const APPROVAL_LIFETIME_MS = 60 * 60 * 1000;
 
 const TRANSITIONS: Record<ExecutionStatus, readonly ExecutionStatus[]> = {
   created: ['awaiting_approval', 'approved', 'queued', 'cancelled', 'unknown'],
@@ -93,10 +106,6 @@ function principalFromApproval(approval: ApprovalRow): Principal {
   };
 }
 
-function specFromJson(value: Record<string, unknown>): OperationSpec {
-  return value as unknown as OperationSpec;
-}
-
 async function writeAudit(
   client: Queryable,
   ctx: D6Context,
@@ -119,6 +128,23 @@ async function writeAudit(
   });
 }
 
+function assertExecutionMatch(
+  execution: ExecutionRow,
+  fingerprint: string,
+  approvalId: string | null,
+  requesterId: string,
+): void {
+  if (execution.operation_fingerprint !== fingerprint) {
+    throw conflict('Idempotency key is bound to a different operation.');
+  }
+  if ((execution.approval_id ?? null) !== approvalId) {
+    throw conflict('Idempotency key is bound to a different approval.');
+  }
+  if (execution.requested_by !== requesterId) {
+    throw conflict('Idempotency key is bound to a different requesting principal.');
+  }
+}
+
 export class DurableService {
   constructor(
     private readonly database: Database,
@@ -139,61 +165,78 @@ export class DurableService {
 
   async requestApproval(
     ctx: D6Context,
-    input: { operation: OperationSpec; idempotencyKey: string; reason?: string | undefined },
+    input: {
+      operation: OperationIntent;
+      idempotencyKey: string;
+      reason?: string | undefined;
+    },
   ): Promise<ApprovalRow> {
     const decision = await this.human(ctx, 'approval.request', 'wf_approval');
-    const spec: OperationSpec = {
-      ...input.operation,
-      principalId: ctx.principal?.userId ?? '',
-      tenantId: requireScope(ctx).organizationId,
-      workspaceId: requireScope(ctx).workspaceId,
-      decisionReference: `approval:${input.idempotencyKey}`,
-    };
-    const fingerprint = operationFingerprint(spec);
     const scope = requireScope(ctx);
-    const result = await this.database.withTenant(
+    const requesterId = ctx.principal?.userId ?? '';
+    const expiresAt = new Date(Date.now() + APPROVAL_LIFETIME_MS).toISOString();
+    const canonical = buildCanonicalOperation(input.operation, {
+      principalId: requesterId,
+      tenantId: scope.organizationId,
+      workspaceId: scope.workspaceId,
+      decisionReference: approvalBindingReference(input.idempotencyKey),
+      expiresAt,
+    });
+    const fingerprint = operationFingerprint(canonical);
+    return this.database.withTenant(
       scope.organizationId,
-      clientContext(ctx, spec.principalId),
+      clientContext(ctx, requesterId),
       async (client) => {
         let approval = await insertApproval(client, scope, {
-          requestedBy: spec.principalId,
+          requestedBy: requesterId,
           delegation: { decisionReference: decision.reference, scopedDecision: decision },
-          operationType: spec.operationType,
+          operationType: input.operation.operationType,
           fingerprint,
-          fingerprintInput: spec as unknown as Record<string, unknown>,
-          resourceType: spec.resourceType,
-          resourceId: spec.resourceId,
-          resourceVersion: spec.resourceVersion,
+          fingerprintInput: canonical as unknown as Record<string, unknown>,
+          resourceType: input.operation.resourceType,
+          resourceId: input.operation.resourceId,
+          resourceVersion: input.operation.resourceVersion,
           decisionReference: decision.reference,
-          expiresAt: spec.expiresAt,
+          expiresAt,
           idempotencyKey: input.idempotencyKey,
         });
         if (!approval) {
           approval = await getApprovalByKey(client, scope, input.idempotencyKey);
           if (!approval) throw conflict('Approval idempotency conflict.');
-          if (approval.operation_fingerprint !== fingerprint) {
+          if (approval.requested_by !== requesterId) {
+            throw conflict('Idempotency key is bound to a different requesting principal.');
+          }
+          const replay = buildCanonicalOperation(input.operation, {
+            principalId: approval.requested_by,
+            tenantId: scope.organizationId,
+            workspaceId: scope.workspaceId,
+            decisionReference: approvalBindingReference(approval.idempotency_key),
+            expiresAt: approval.expires_at.toISOString(),
+          });
+          if (approval.operation_fingerprint !== operationFingerprint(replay)) {
             throw conflict('Idempotency key is bound to a different operation.');
           }
-          return { row: approval, created: false };
+          return approval;
         }
         await writeAudit(
           client,
           ctx,
-          spec.principalId,
+          requesterId,
           'approval.requested',
           'wf_approval',
           approval.id,
           decision.reference,
           {
-            operationType: spec.operationType,
+            operationType: input.operation.operationType,
             fingerprint,
             reason: input.reason ?? null,
+            requesterId,
+            gatewayDecisionReference: decision.reference,
           },
         );
-        return { row: approval, created: true };
+        return approval;
       },
     );
-    return result.row;
   }
 
   async getApproval(ctx: D6Context, id: string): Promise<ApprovalRow> {
@@ -247,6 +290,7 @@ export class DurableService {
           {
             decision,
             reason: reason ?? null,
+            requesterId: updated.requested_by,
           },
         );
         return updated;
@@ -256,7 +300,11 @@ export class DurableService {
 
   async initiateExecution(
     ctx: D6Context,
-    input: { operation: OperationSpec; idempotencyKey: string; approvalId?: string | undefined },
+    input: {
+      operation: OperationIntent;
+      idempotencyKey: string;
+      approvalId?: string | undefined;
+    },
   ): Promise<ExecutionRow> {
     if (ctx.principal) await this.human(ctx, 'execution.manage', 'wf_execution');
     const auth = await this.worker(ctx, 'execution.manage');
@@ -265,17 +313,37 @@ export class DurableService {
       scope.organizationId,
       clientContext(ctx, WORKER_PRINCIPAL_ID),
       async (client) => {
+        // 1. Resolve the authoritative operation fingerprint from server-owned context.
         const approval = input.approvalId
           ? await getApproval(client, scope, input.approvalId)
           : null;
         if (input.approvalId && !approval) throw notFound();
-        const spec: OperationSpec = {
-          ...input.operation,
-          principalId: approval?.requested_by ?? WORKER_PRINCIPAL_ID,
-          tenantId: scope.organizationId,
-          workspaceId: scope.workspaceId,
-        };
-        const fingerprint = operationFingerprint(spec);
+        const canonical: CanonicalOperation = approval
+          ? buildCanonicalOperation(input.operation, {
+              principalId: approval.requested_by,
+              tenantId: scope.organizationId,
+              workspaceId: scope.workspaceId,
+              decisionReference: approvalBindingReference(approval.idempotency_key),
+              expiresAt: approval.expires_at.toISOString(),
+            })
+          : buildCanonicalOperation(input.operation, {
+              principalId: ctx.principal?.userId ?? WORKER_PRINCIPAL_ID,
+              tenantId: scope.organizationId,
+              workspaceId: scope.workspaceId,
+              decisionReference: executionBindingReference(input.idempotencyKey),
+            });
+        const fingerprint = operationFingerprint(canonical);
+        const approvalId = approval?.id ?? null;
+
+        // 2. Idempotency lookup precedes consumption: a replay of a completed
+        //    approved initiation returns the original execution.
+        const existing = await getExecutionByKey(client, scope, input.idempotencyKey);
+        if (existing) {
+          assertExecutionMatch(existing, fingerprint, approvalId, canonical.principalId);
+          return existing;
+        }
+
+        // 3. Only a genuinely new request may consume the approval, atomically.
         if (approval) {
           if (approval.operation_fingerprint !== fingerprint) {
             throw conflict(
@@ -291,24 +359,33 @@ export class DurableService {
             throw forbidden(ctx.correlationId);
           }
           const consumed = await consumeApproval(client, scope, approval.execution_token);
-          if (!consumed) throw conflict('Approval has already been consumed.');
+          if (!consumed) {
+            // A concurrent identical request may have committed first; surface
+            // its execution rather than creating a duplicate business effect.
+            const winner = await getExecutionByKey(client, scope, input.idempotencyKey);
+            if (winner) {
+              assertExecutionMatch(winner, fingerprint, approval.id, canonical.principalId);
+              return winner;
+            }
+            throw conflict('Approval has already been consumed.');
+          }
         }
 
+        // 4. Insert execution and durable outbox event in the same transaction.
         let execution = await insertExecution(client, scope, {
-          principalId: spec.principalId,
+          requestedBy: canonical.principalId,
+          principalId: canonical.principalId,
           operationType: input.operation.operationType,
           fingerprint,
-          fingerprintInput: spec as unknown as Record<string, unknown>,
+          fingerprintInput: canonical as unknown as Record<string, unknown>,
           idempotencyKey: input.idempotencyKey,
-          approvalId: input.approvalId ?? null,
-          status: input.approvalId ? 'approved' : 'created',
+          approvalId,
+          status: approval ? 'approved' : 'created',
         });
         if (!execution) {
           execution = await getExecutionByKey(client, scope, input.idempotencyKey);
           if (!execution) throw conflict('Execution idempotency conflict.');
-          if (execution.operation_fingerprint !== fingerprint) {
-            throw conflict('Idempotency key is bound to a different operation.');
-          }
+          assertExecutionMatch(execution, fingerprint, approvalId, canonical.principalId);
           return execution;
         }
         await enqueueOutbox(client, scope, {
@@ -321,7 +398,7 @@ export class DurableService {
         await writeAudit(
           client,
           ctx,
-          WORKER_PRINCIPAL_ID,
+          canonical.principalId,
           'execution.created',
           'wf_execution',
           execution.id,
@@ -329,7 +406,10 @@ export class DurableService {
           {
             operationType: input.operation.operationType,
             fingerprint,
-            approvalId: input.approvalId ?? null,
+            approvalId,
+            requesterId: canonical.principalId,
+            executorId: null,
+            approvalDecisionReference: approval?.auth_decision_reference ?? null,
           },
         );
         return execution;
@@ -372,6 +452,7 @@ export class DurableService {
     id: string,
     input: {
       toStatus: ExecutionStatus;
+      leaseToken?: string | undefined;
       reason?: string | undefined;
       failureClass?: 'transient' | 'permanent' | undefined;
       outcome?: Record<string, unknown> | undefined;
@@ -383,20 +464,30 @@ export class DurableService {
       scope.organizationId,
       clientContext(ctx, WORKER_PRINCIPAL_ID),
       async (client) => {
-        const execution = await getExecution(client, scope, id);
-        if (!execution) throw notFound();
-        if (!TRANSITIONS[execution.status].includes(input.toStatus)) {
-          throw conflict(`Illegal execution transition ${execution.status} -> ${input.toStatus}.`);
+        const before = await getExecution(client, scope, id);
+        if (!before) throw notFound();
+        if (!TRANSITIONS[before.status].includes(input.toStatus)) {
+          throw conflict(`Illegal execution transition ${before.status} -> ${input.toStatus}.`);
         }
-        if (TERMINAL_STATUSES.includes(execution.status)) {
+        if (TERMINAL_STATUSES.includes(before.status)) {
           throw conflict('Execution is already terminal.');
+        }
+        if (before.status === 'running') {
+          if (
+            !input.leaseToken ||
+            before.lease_token !== input.leaseToken ||
+            !before.lease_expires_at ||
+            before.lease_expires_at.getTime() <= Date.now()
+          ) {
+            throw conflict('A valid, unexpired execution lease token is required.');
+          }
         }
         const updated = await transitionExecution(
           client,
           scope,
           id,
           input.toStatus,
-          [execution.status],
+          [before.status],
           WORKER_PRINCIPAL_ID,
           input.reason ?? null,
           input.failureClass ?? null,
@@ -426,9 +517,11 @@ export class DurableService {
           id,
           auth.reference,
           {
-            from: execution.status,
+            from: updated.from_status ?? before.status,
             to: input.toStatus,
             failureClass: input.failureClass ?? null,
+            requesterId: before.requested_by,
+            executorId: before.executor_id ?? WORKER_PRINCIPAL_ID,
           },
         );
         return updated;
@@ -469,7 +562,7 @@ export class DurableService {
           'wf_execution',
           id,
           auth.reference,
-          {},
+          { requesterId: execution.requested_by, executorId: execution.executor_id ?? null },
         );
         return updated;
       },
@@ -481,12 +574,73 @@ export class DurableService {
     leaseOwner: string,
     leaseSeconds: number,
   ): Promise<ExecutionRow | null> {
-    await this.worker(ctx, 'execution.manage');
+    const auth = await this.worker(ctx, 'execution.manage');
     const scope = requireScope(ctx);
     return this.database.withTenant(
       scope.organizationId,
       clientContext(ctx, WORKER_PRINCIPAL_ID),
-      (client) => claimExecution(client, scope, leaseOwner, leaseSeconds),
+      async (client) => {
+        const row = await claimExecution(client, scope, leaseOwner, leaseSeconds);
+        if (row) {
+          await writeAudit(
+            client,
+            ctx,
+            WORKER_PRINCIPAL_ID,
+            'execution.claimed',
+            'wf_execution',
+            row.id,
+            auth.reference,
+            {
+              from: row.from_status ?? null,
+              to: 'running',
+              requesterId: row.requested_by,
+              executorId: WORKER_PRINCIPAL_ID,
+              leaseOwner,
+              leaseToken: row.lease_token,
+            },
+          );
+        }
+        return row;
+      },
+    );
+  }
+
+  /** Explicit recovery; never retries an uncertain external operation. */
+  async recoverExpiredExecutions(ctx: D6Context, limit = 10): Promise<ExecutionRow[]> {
+    const auth = await this.worker(ctx, 'execution.manage');
+    const scope = requireScope(ctx);
+    return this.database.withTenant(
+      scope.organizationId,
+      clientContext(ctx, WORKER_PRINCIPAL_ID),
+      async (client) => {
+        const rows = await recoverExpiredExecutions(client, scope, WORKER_PRINCIPAL_ID, limit);
+        for (const row of rows) {
+          await enqueueOutbox(client, scope, {
+            aggregateType: 'execution',
+            aggregateId: row.id,
+            eventType: 'execution.unknown',
+            eventId: `execution:${row.id}:recovered:${row.attempt}`,
+            payload: { executionId: row.id, status: 'unknown', reason: 'lease_expired' },
+          });
+          await writeAudit(
+            client,
+            ctx,
+            WORKER_PRINCIPAL_ID,
+            'execution.recovered',
+            'wf_execution',
+            row.id,
+            auth.reference,
+            {
+              from: 'running',
+              to: 'unknown',
+              reason: 'lease_expired',
+              requesterId: row.requested_by,
+              executorId: WORKER_PRINCIPAL_ID,
+            },
+          );
+        }
+        return rows;
+      },
     );
   }
 
@@ -500,24 +654,26 @@ export class DurableService {
     );
   }
 
-  async markPublished(ctx: D6Context, id: string): Promise<void> {
+  async markPublished(ctx: D6Context, id: string, leaseToken: string): Promise<void> {
     await this.worker(ctx, 'durable.manage');
     const scope = requireScope(ctx);
-    await this.database.withTenant(
+    const ok = await this.database.withTenant(
       scope.organizationId,
       clientContext(ctx, WORKER_PRINCIPAL_ID),
-      (client) => markOutboxPublished(client, id),
+      (client) => markOutboxPublished(client, id, leaseToken),
     );
+    if (!ok) throw conflict('Outbox lease is stale; acknowledgement rejected.');
   }
 
-  async failPublish(ctx: D6Context, id: string, error: string): Promise<void> {
+  async failPublish(ctx: D6Context, id: string, leaseToken: string, error: string): Promise<void> {
     await this.worker(ctx, 'durable.manage');
     const scope = requireScope(ctx);
-    await this.database.withTenant(
+    const ok = await this.database.withTenant(
       scope.organizationId,
       clientContext(ctx, WORKER_PRINCIPAL_ID),
-      (client) => failOutbox(client, id, error),
+      (client) => failOutbox(client, id, leaseToken, error),
     );
+    if (!ok) throw conflict('Outbox lease is stale; failure report rejected.');
   }
 
   async receiveInbox(
@@ -554,24 +710,26 @@ export class DurableService {
     );
   }
 
-  async completeInbox(ctx: D6Context, id: string): Promise<void> {
+  async completeInbox(ctx: D6Context, id: string, leaseToken: string): Promise<void> {
     await this.worker(ctx, 'durable.manage');
     const scope = requireScope(ctx);
-    await this.database.withTenant(
+    const ok = await this.database.withTenant(
       scope.organizationId,
       clientContext(ctx, WORKER_PRINCIPAL_ID),
-      (client) => completeInbox(client, id),
+      (client) => completeInbox(client, id, leaseToken),
     );
+    if (!ok) throw conflict('Inbox lease is stale; completion rejected.');
   }
 
-  async failInbox(ctx: D6Context, id: string, error: string): Promise<void> {
+  async failInbox(ctx: D6Context, id: string, leaseToken: string, error: string): Promise<void> {
     await this.worker(ctx, 'durable.manage');
     const scope = requireScope(ctx);
-    await this.database.withTenant(
+    const ok = await this.database.withTenant(
       scope.organizationId,
       clientContext(ctx, WORKER_PRINCIPAL_ID),
-      (client) => failInbox(client, id, error),
+      (client) => failInbox(client, id, leaseToken, error),
     );
+    if (!ok) throw conflict('Inbox lease is stale; failure report rejected.');
   }
 
   async reconcile(
@@ -603,34 +761,20 @@ export class DurableService {
           detail,
         );
         if (!resolved) throw conflict('Reconciliation is already resolved.');
+        await writeAudit(
+          client,
+          ctx,
+          actorId,
+          'execution.reconciled',
+          'wf_reconciliation',
+          executionId,
+          `reconciliation:${id}`,
+          { resolution, executionId },
+        );
         return resolved;
       },
     );
   }
 }
 
-async function getApprovalByKey(
-  client: Queryable,
-  scope: Scope,
-  key: string,
-): Promise<ApprovalRow | null> {
-  const result = await client.query<ApprovalRow>(
-    `SELECT * FROM wf_approval WHERE organization_id = $1 AND workspace_id = $2 AND idempotency_key = $3`,
-    [scope.organizationId, scope.workspaceId, key],
-  );
-  return result.rows[0] ?? null;
-}
-
-async function getExecutionByKey(
-  client: Queryable,
-  scope: Scope,
-  key: string,
-): Promise<ExecutionRow | null> {
-  const result = await client.query<ExecutionRow>(
-    `SELECT * FROM wf_execution WHERE organization_id = $1 AND workspace_id = $2 AND idempotency_key = $3`,
-    [scope.organizationId, scope.workspaceId, key],
-  );
-  return result.rows[0] ?? null;
-}
-
-export { specFromJson, OPERATION_ACTIONS, TRANSITIONS };
+export { OPERATION_ACTIONS, TRANSITIONS };

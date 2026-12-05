@@ -1,5 +1,5 @@
 import { Router, type RequestHandler } from 'express';
-import type { OperationSpec } from '../d6/fingerprint.js';
+import type { OperationIntent } from '../d6/fingerprint.js';
 import {
   approvalCreateSchema,
   approvalDecisionSchema,
@@ -44,7 +44,7 @@ export function createDurableRouter(service: DurableService | undefined): Router
       const input = parseBody(approvalCreateSchema, req.body);
       res.status(201).json(
         await service?.requestApproval(context(res), {
-          operation: input.operation as OperationSpec,
+          operation: input.operation as OperationIntent,
           idempotencyKey: input.idempotencyKey,
           reason: input.reason,
         }),
@@ -93,7 +93,7 @@ export function createDurableRouter(service: DurableService | undefined): Router
       const input = parseBody(executionCreateSchema, req.body);
       res.status(201).json(
         await service?.initiateExecution(context(res), {
-          operation: input.operation as OperationSpec,
+          operation: input.operation as OperationIntent,
           idempotencyKey: input.idempotencyKey,
           approvalId: input.approvalId,
         }),
