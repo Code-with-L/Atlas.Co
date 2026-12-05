@@ -261,14 +261,22 @@ export class DurableService {
     if (ctx.principal) await this.human(ctx, 'execution.manage', 'wf_execution');
     const auth = await this.worker(ctx, 'execution.manage');
     const scope = requireScope(ctx);
-    const fingerprint = operationFingerprint(input.operation);
     return this.database.withTenant(
       scope.organizationId,
       clientContext(ctx, WORKER_PRINCIPAL_ID),
       async (client) => {
-        if (input.approvalId) {
-          const approval = await getApproval(client, scope, input.approvalId);
-          if (!approval) throw notFound();
+        const approval = input.approvalId
+          ? await getApproval(client, scope, input.approvalId)
+          : null;
+        if (input.approvalId && !approval) throw notFound();
+        const spec: OperationSpec = {
+          ...input.operation,
+          principalId: approval?.requested_by ?? WORKER_PRINCIPAL_ID,
+          tenantId: scope.organizationId,
+          workspaceId: scope.workspaceId,
+        };
+        const fingerprint = operationFingerprint(spec);
+        if (approval) {
           if (approval.operation_fingerprint !== fingerprint) {
             throw conflict(
               'Approved operation fingerprint does not match the requested execution.',
@@ -287,10 +295,10 @@ export class DurableService {
         }
 
         let execution = await insertExecution(client, scope, {
-          principalId: input.operation.principalId,
+          principalId: spec.principalId,
           operationType: input.operation.operationType,
           fingerprint,
-          fingerprintInput: input.operation as unknown as Record<string, unknown>,
+          fingerprintInput: spec as unknown as Record<string, unknown>,
           idempotencyKey: input.idempotencyKey,
           approvalId: input.approvalId ?? null,
           status: input.approvalId ? 'approved' : 'created',
