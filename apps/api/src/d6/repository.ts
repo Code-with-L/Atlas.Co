@@ -290,22 +290,28 @@ export async function transitionExecution(
   outcome: Record<string, unknown> | null,
 ): Promise<ExecutionRow | null> {
   const before = await getExecution(client, scope, id);
-  const conditions = ['organization_id = $1', 'workspace_id = $2', 'id = $3'];
-  const values: unknown[] = [scope.organizationId, scope.workspaceId, id];
-  if (expected && expected.length) {
-    values.push(expected);
-    conditions.push(`status = ANY($${values.length}::text[])`);
-  }
-  values.push(to, failureClass, outcome ? JSON.stringify(outcome) : null, reason, actorId);
+  const values: unknown[] = [
+    scope.organizationId,
+    scope.workspaceId,
+    id,
+    expected ?? [],
+    to,
+    failureClass,
+    outcome ? JSON.stringify(outcome) : null,
+    reason,
+    actorId,
+  ];
   const result = await client.query<ExecutionRow>(
-    `UPDATE wf_execution SET status = $${values.length - 4},
-       failure_class = $${values.length - 3},
-       outcome = COALESCE($${values.length - 2}::jsonb, outcome),
-       last_error = COALESCE($${values.length - 1}, last_error),
+    `UPDATE wf_execution SET status = $5,
+       failure_class = $6,
+       outcome = COALESCE($7::jsonb, outcome),
+       last_error = COALESCE($8, last_error),
        updated_at = now(),
-       started_at = CASE WHEN $${values.length - 4} = 'running' AND started_at IS NULL THEN now() ELSE started_at END,
-       completed_at = CASE WHEN $${values.length - 4} IN ('completed','failed','cancelled','dead_letter') THEN now() ELSE completed_at END
-     WHERE ${conditions.join(' AND ')} RETURNING *`,
+       started_at = CASE WHEN $5 = 'running' AND started_at IS NULL THEN now() ELSE started_at END,
+       completed_at = CASE WHEN $5 IN ('completed','failed','cancelled','dead_letter') THEN now() ELSE completed_at END
+     WHERE organization_id = $1 AND workspace_id = $2 AND id = $3
+       AND (cardinality($4::text[]) = 0 OR status = ANY($4::text[]))
+     RETURNING *`,
     values,
   );
   const row = result.rows[0] ?? null;
