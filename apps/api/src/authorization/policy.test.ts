@@ -70,6 +70,20 @@ test('members receive work and dashboard reads subject to explicit deny', () => 
   );
 });
 
+test('D6 approval/execution reads are granted but service actions are not browser grants', () => {
+  assert.equal(evaluate('member', undefined, 'user-1', 'approval.request', []).allowed, true);
+  assert.equal(evaluate('member', undefined, 'user-1', 'approval.read', []).allowed, true);
+  assert.equal(evaluate('member', undefined, 'user-1', 'approval.decide', []).allowed, false);
+  assert.equal(evaluate('admin', undefined, 'user-1', 'approval.decide', []).allowed, true);
+  assert.equal(evaluate('owner', undefined, 'user-1', 'execution.manage', []).allowed, true);
+  assert.equal(
+    evaluate('owner', undefined, 'user-1', 'durable.manage', [
+      deny({ action: 'durable.manage', reason_code: 'worker_denied' }),
+    ]).allowed,
+    false,
+  );
+});
+
 test('workspace membership does not widen organisation permissions', () => {
   const result = evaluate('member', 'admin', 'user-1', 'policy.manage', [], 'ws-a');
   assert.equal(result.allowed, false);

@@ -174,6 +174,54 @@ export const openApiDocument = {
         },
       },
     },
+    '/v1/durable/approvals': {
+      get: {
+        operationId: 'listApprovals',
+        summary: 'List durable approval requests.',
+        responses: { '200': { description: 'Approvals.' } },
+      },
+      post: {
+        operationId: 'requestApproval',
+        summary: 'Create an exact-operation-bound approval request.',
+        responses: {
+          '201': { description: 'Approval created.' },
+          '409': { description: 'Conflicting idempotency key.' },
+        },
+      },
+    },
+    '/v1/durable/approvals/{id}/decide': {
+      post: {
+        operationId: 'decideApproval',
+        summary: 'Approve or reject a pending approval once.',
+        responses: { '200': { description: 'Decision recorded.' } },
+      },
+    },
+    '/v1/durable/executions': {
+      get: {
+        operationId: 'listExecutions',
+        summary: 'List durable executions.',
+        responses: { '200': { description: 'Executions.' } },
+      },
+      post: {
+        operationId: 'initiateExecution',
+        summary: 'Idempotently initiate an execution, optionally consuming an approval.',
+        responses: { '201': { description: 'Execution created or replayed.' } },
+      },
+    },
+    '/v1/durable/executions/{id}/cancel': {
+      post: {
+        operationId: 'cancelExecution',
+        summary: 'Request cancellation of a non-terminal execution.',
+        responses: { '200': { description: 'Cancellation requested.' } },
+      },
+    },
+    '/v1/durable/executions/{id}/reconcile': {
+      post: {
+        operationId: 'reconcileExecution',
+        summary: 'Resolve an UNKNOWN execution outcome.',
+        responses: { '200': { description: 'Reconciliation resolved.' } },
+      },
+    },
     '/health/live': {
       get: {
         operationId: 'getLiveness',

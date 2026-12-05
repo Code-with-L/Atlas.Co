@@ -4,6 +4,7 @@ import test from 'node:test';
 import pg from 'pg';
 import { pino } from 'pino';
 import { createApp } from './app.js';
+import type { DurableService } from './d6/service.js';
 import { loadConfig } from './config.js';
 import { Database } from './db/database.js';
 import { verifyOidcToken } from './identity/oidc.js';
@@ -14,6 +15,7 @@ import { startTestDatabase, type TestDatabase } from './testing/harness.js';
 let oidc: MockOidc;
 let database: TestDatabase;
 let appDatabase: Database | undefined;
+let durable: DurableService | undefined;
 let server: Server;
 let baseUrl: string;
 let config: ReturnType<typeof loadConfig>;
@@ -94,6 +96,7 @@ test.before(async () => {
   });
   const services = createServices(config);
   appDatabase = services.database;
+  durable = services.durable;
   const app = createApp(config, pino({ level: 'silent' }), services);
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -623,6 +626,259 @@ test('PD-09 tasks/activities and PD-10 dashboard are persistent, derived and aut
   assert.equal(deniedDashboard.status, 200);
   const deniedSummary = deniedDashboard.body as { tasks: { denied: boolean } };
   assert.equal(deniedSummary.tasks.denied, true);
+});
+
+test('D.6 durable approval, execution, outbox and inbox survive replay and failure', async () => {
+  assert.ok(durable);
+  const svc = durable as DurableService;
+  const durableHeaders = {
+    'x-atlas-organization': organizationId,
+    'x-atlas-workspace': workspaceId,
+  };
+  const record = await request('POST', '/v1/crm/records', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { recordType: 'customer', name: 'Durable Relation' },
+  });
+  assert.equal(record.status, 201, JSON.stringify(record.body));
+  const resourceId = record.body.id as string;
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  const operation = (overrides: Record<string, unknown> = {}) => ({
+    operationType: 'crm.update',
+    parameters: { name: 'Durable Relation' },
+    resourceType: 'crm_record',
+    resourceId,
+    resourceVersion: '1',
+    decisionReference: 'decision:integration',
+    expiresAt: future,
+    ...overrides,
+  });
+
+  const approval = await request('POST', '/v1/durable/approvals', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'approval-1' },
+  });
+  assert.equal(approval.status, 201, JSON.stringify(approval.body));
+  const approvalId = approval.body.id as string;
+  assert.match(approval.body.operation_fingerprint as string, /^[0-9a-f]{64}$/);
+
+  const replay = await request('POST', '/v1/durable/approvals', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'approval-1' },
+  });
+  assert.equal(replay.status, 201);
+  assert.equal(replay.body.id, approvalId);
+
+  const conflictingReplay = await request('POST', '/v1/durable/approvals', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: {
+      operation: operation({ parameters: { name: 'Changed' } }),
+      idempotencyKey: 'approval-1',
+    },
+  });
+  assert.equal(conflictingReplay.status, 409);
+
+  const expired = await request('POST', '/v1/durable/approvals', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: {
+      operation: operation({ expiresAt: new Date(Date.now() - 60_000).toISOString() }),
+      idempotencyKey: 'approval-expired',
+    },
+  });
+  assert.equal(expired.status, 201);
+  const expiredDecision = await request('POST', `/v1/durable/approvals/${expired.body.id}/decide`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { decision: 'approved' },
+  });
+  assert.equal(expiredDecision.status, 409);
+
+  const decided = await request('POST', `/v1/durable/approvals/${approvalId}/decide`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { decision: 'approved', reason: 'reviewed' },
+  });
+  assert.equal(decided.status, 200, JSON.stringify(decided.body));
+  assert.equal(decided.body.status, 'approved');
+  const duplicateDecision = await request('POST', `/v1/durable/approvals/${approvalId}/decide`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { decision: 'rejected' },
+  });
+  assert.equal(duplicateDecision.status, 409);
+
+  const wrongOperation = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: {
+      operation: operation({ parameters: { name: 'Other operation' } }),
+      idempotencyKey: 'exec-wrong',
+      approvalId,
+    },
+  });
+  assert.equal(wrongOperation.status, 409);
+
+  const execution = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'exec-1', approvalId },
+  });
+  assert.equal(execution.status, 201, JSON.stringify(execution.body));
+  const executionId = execution.body.id as string;
+  assert.equal(execution.body.status, 'approved');
+
+  const replayExecution = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'exec-1', approvalId },
+  });
+  assert.equal(replayExecution.status, 409, 'consumed approval cannot authorize another execution');
+
+  const idempotentExecution = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'exec-2' },
+  });
+  assert.equal(idempotentExecution.status, 201);
+  const secondExecutionId = idempotentExecution.body.id as string;
+  const idempotentReplay = await request('POST', '/v1/durable/executions', {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { operation: operation(), idempotencyKey: 'exec-2' },
+  });
+  assert.equal(idempotentReplay.status, 201);
+  assert.equal(idempotentReplay.body.id, secondExecutionId);
+
+  const workerContext = {
+    scope: { organizationId: organizationId, workspaceId: workspaceId },
+    correlationId: 'd6-worker-check',
+  };
+  const claimedFirst = await svc.claimExecution(workerContext, 'worker-a', 30);
+  const claimedSecond = await svc.claimExecution(workerContext, 'worker-b', 30);
+  assert.ok(claimedFirst);
+  if (claimedSecond) assert.notEqual(claimedSecond.id, claimedFirst.id);
+  assert.equal(await svc.claimExecution(workerContext, 'worker-c', 30), null);
+
+  const illegal = await svc.transitionExecution(workerContext, claimedFirst.id, {
+    toStatus: 'queued',
+  });
+  await assert.rejects(
+    () => svc.transitionExecution(workerContext, claimedFirst.id, { toStatus: 'queued' }),
+    (error: unknown) => (error as { status?: number }).status === 409,
+  );
+  const completed = await svc.transitionExecution(workerContext, claimedFirst.id, {
+    toStatus: 'completed',
+    outcome: { result: 'ok' },
+  });
+  assert.equal(completed.status, 'completed');
+  void illegal;
+
+  await svc.transitionExecution(workerContext, executionId, { toStatus: 'queued' });
+  const cancel = await request('POST', `/v1/durable/executions/${executionId}/cancel`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+  });
+  assert.equal(cancel.status, 200);
+  assert.equal((cancel.body as { status: string }).status, 'cancel_requested');
+  const claimedAfterCancel = await svc.claimExecution(workerContext, 'worker-d', 30);
+  assert.equal(claimedAfterCancel?.id === executionId, false);
+
+  const outbox = await svc.publishOutbox(workerContext, 'relay-a', 30);
+  assert.ok(outbox.length >= 1);
+  await svc.markPublished(workerContext, outbox[0]?.id ?? '');
+  const outboxAfter = await svc.publishOutbox(workerContext, 'relay-b', 30);
+  assert.ok(!outboxAfter.some((item) => item.id === outbox[0]?.id));
+
+  const received = await svc.receiveInbox(workerContext, {
+    eventId: 'event-d6-1',
+    consumer: 'atlas-test',
+    payload: { executionId },
+  });
+  assert.ok(received);
+  const duplicate = await svc.receiveInbox(workerContext, {
+    eventId: 'event-d6-1',
+    consumer: 'atlas-test',
+    payload: { executionId },
+  });
+  assert.equal(duplicate, null);
+  const inboxClaim = await svc.claimInbox(workerContext, 'atlas-test', 'consumer-a', 30);
+  assert.equal(inboxClaim?.id, received?.id);
+  await svc.completeInbox(workerContext, received?.id ?? '');
+
+  const failed = await svc.receiveInbox(workerContext, {
+    eventId: 'event-d6-poison',
+    consumer: 'atlas-test',
+    payload: { poison: true },
+  });
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const poisonClaim = await svc.claimInbox(workerContext, 'atlas-test', 'consumer-a', 0);
+    if (poisonClaim && poisonClaim.id === failed?.id) {
+      await svc.failInbox(workerContext, poisonClaim.id, 'poison');
+    }
+  }
+
+  await svc.transitionExecution(workerContext, secondExecutionId, { toStatus: 'queued' });
+  const running = await svc.claimExecution(workerContext, 'worker-e', 30);
+  assert.equal(running?.id, secondExecutionId);
+  await svc.transitionExecution(workerContext, secondExecutionId, { toStatus: 'unknown' });
+  const reconciled = await request(
+    'POST',
+    `/v1/durable/executions/${secondExecutionId}/reconcile`,
+    {
+      cookies: ownerCookies,
+      headers: durableHeaders,
+      body: { resolution: 'reconciled', detail: { outcome: 'confirmed' } },
+    },
+  );
+  assert.equal(reconciled.status, 200, JSON.stringify(reconciled.body));
+
+  const auditLog = await request('GET', `/v1/organizations/${organizationId}/audit`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+  });
+  const auditActions = (auditLog.body.events as Array<{ action: string }>).map(
+    (item) => item.action,
+  );
+  for (const action of [
+    'approval.requested',
+    'approval.decided',
+    'execution.created',
+    'execution.transition',
+  ]) {
+    assert.ok(auditActions.includes(action), `missing audit event ${action}`);
+  }
+
+  const otherOrg = await request('POST', '/v1/organizations', {
+    cookies: ownerCookies,
+    body: { name: 'D6 Other Tenant' },
+  });
+  assert.equal(otherOrg.status, 201);
+  const intruder = await signIn('valid-code-user2');
+  const crossTenant = await request('GET', '/v1/durable/approvals', {
+    cookies: intruder.cookies,
+    headers: {
+      'x-atlas-organization': (otherOrg.body.organization as { id: string }).id,
+      'x-atlas-workspace': (otherOrg.body.workspace as { id: string }).id,
+    },
+  });
+  assert.equal(crossTenant.status, 403);
+
+  const deny = await request('POST', `/v1/organizations/${organizationId}/denies`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+    body: { action: 'approval.decide', reasonCode: 'd6_denied' },
+  });
+  assert.equal(deny.status, 201);
+  const denied = await request('POST', `/v1/durable/approvals/${approvalId}/decide`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+    body: { decision: 'approved' },
+  });
+  assert.equal(denied.status, 403);
 });
 
 test('workspace boundaries, explicit deny and last-owner invariants hold', async () => {

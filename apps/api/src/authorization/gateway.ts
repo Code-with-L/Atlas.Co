@@ -2,7 +2,7 @@ import { decisionReference, appendAudit } from './audit.js';
 import { evaluate, type Action, type Evaluation } from './policy.js';
 import type { Database, ExecutionContext } from '../db/database.js';
 import { isUuid } from '../db/database.js';
-import type { Principal } from '../identity/principal.js';
+import { WORKER_PRINCIPAL_ID, type Principal } from '../identity/principal.js';
 import { forbidden, unauthorized } from '../http/errors.js';
 import {
   activeOrganizationRole,
@@ -21,7 +21,15 @@ const WORKSPACE_SPECIFIC_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'work.create',
   'work.update',
   'dashboard.read',
+  'approval.request',
+  'approval.read',
+  'approval.decide',
+  'execution.read',
+  'execution.manage',
+  'durable.manage',
 ]);
+
+const WORKER_ACTIONS: ReadonlySet<Action> = new Set<Action>(['execution.manage', 'durable.manage']);
 
 export interface Scope {
   organizationId?: string;
@@ -152,6 +160,54 @@ export class TrustGateway {
     } catch {
       return false;
     }
+  }
+
+  /** Explicit, restricted service identity for workers. Browser clients cannot supply it. */
+  async authorizeSystem(
+    serviceId: string,
+    action: Action,
+    scope: Scope,
+    correlationId: string,
+  ): Promise<ScopedDecision> {
+    if (serviceId !== WORKER_PRINCIPAL_ID || !WORKER_ACTIONS.has(action)) {
+      throw forbidden(correlationId);
+    }
+    if (!scope.organizationId || !isUuid(scope.organizationId)) throw forbidden(correlationId);
+    if (scope.workspaceId && !isUuid(scope.workspaceId)) throw forbidden(correlationId);
+    const reference = decisionReference(correlationId);
+    const evaluation = await this.database.withTenant(
+      scope.organizationId,
+      { actorId: serviceId, correlationId, workspaceId: scope.workspaceId },
+      async (client) => {
+        const denies = await listDenies(client, scope.organizationId as string);
+        return evaluate('owner', undefined, serviceId, action, denies, scope.workspaceId);
+      },
+    );
+    if (!evaluation.allowed) {
+      await this.database.withSystem(serviceId, correlationId, (client) =>
+        appendAudit(client, {
+          organizationId: scope.organizationId,
+          workspaceId: scope.workspaceId,
+          actorUserId: serviceId,
+          action,
+          resourceType: 'service_decision',
+          correlationId,
+          decisionReference: reference,
+          detail: { outcome: 'denied', reason: evaluation.reason },
+        }),
+      );
+      throw forbidden(reference);
+    }
+    return {
+      reference,
+      principalId: serviceId,
+      tenantId: scope.organizationId,
+      workspaceId: scope.workspaceId,
+      action,
+      resource: 'worker',
+      correlationId,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
   }
 
   async authorize(

@@ -2,6 +2,7 @@ import type { Config } from '../config.js';
 import { TrustGateway } from '../authorization/gateway.js';
 import { CrmService } from '../crm/service.js';
 import { WorkService } from '../work/service.js';
+import { DurableService } from '../d6/service.js';
 import { Database } from '../db/database.js';
 import { AuthService } from './auth-service.js';
 import {
@@ -21,6 +22,7 @@ export interface Services {
   audit?: AuditService;
   crm?: CrmService;
   work?: WorkService;
+  durable?: DurableService;
 }
 
 export function createServices(config: Config): Services {
@@ -37,5 +39,6 @@ export function createServices(config: Config): Services {
     audit: new AuditService(database, gateway),
     crm: new CrmService(database, gateway),
     work: new WorkService(database, gateway),
+    durable: new DurableService(database, gateway),
   };
 }
