@@ -763,9 +763,6 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
   if (claimedSecond) assert.notEqual(claimedSecond.id, claimedFirst.id);
   assert.equal(await svc.claimExecution(workerContext, 'worker-c', 30), null);
 
-  const illegal = await svc.transitionExecution(workerContext, claimedFirst.id, {
-    toStatus: 'queued',
-  });
   await assert.rejects(
     () => svc.transitionExecution(workerContext, claimedFirst.id, { toStatus: 'queued' }),
     (error: unknown) => (error as { status?: number }).status === 409,
@@ -775,7 +772,6 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
     outcome: { result: 'ok' },
   });
   assert.equal(completed.status, 'completed');
-  void illegal;
 
   await svc.transitionExecution(workerContext, executionId, { toStatus: 'queued' });
   const cancel = await request('POST', `/v1/durable/executions/${executionId}/cancel`, {
