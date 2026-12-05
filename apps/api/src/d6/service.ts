@@ -492,24 +492,30 @@ export class DurableService {
 
   async publishOutbox(ctx: D6Context, leaseOwner: string, leaseSeconds: number, limit = 10) {
     await this.worker(ctx, 'durable.manage');
-    return this.database.withActor(
-      { actorId: WORKER_PRINCIPAL_ID, correlationId: ctx.correlationId },
+    const scope = requireScope(ctx);
+    return this.database.withTenant(
+      scope.organizationId,
+      clientContext(ctx, WORKER_PRINCIPAL_ID),
       (client) => claimOutbox(client, leaseOwner, leaseSeconds, limit),
     );
   }
 
   async markPublished(ctx: D6Context, id: string): Promise<void> {
     await this.worker(ctx, 'durable.manage');
-    await this.database.withActor(
-      { actorId: WORKER_PRINCIPAL_ID, correlationId: ctx.correlationId },
+    const scope = requireScope(ctx);
+    await this.database.withTenant(
+      scope.organizationId,
+      clientContext(ctx, WORKER_PRINCIPAL_ID),
       (client) => markOutboxPublished(client, id),
     );
   }
 
   async failPublish(ctx: D6Context, id: string, error: string): Promise<void> {
     await this.worker(ctx, 'durable.manage');
-    await this.database.withActor(
-      { actorId: WORKER_PRINCIPAL_ID, correlationId: ctx.correlationId },
+    const scope = requireScope(ctx);
+    await this.database.withTenant(
+      scope.organizationId,
+      clientContext(ctx, WORKER_PRINCIPAL_ID),
       (client) => failOutbox(client, id, error),
     );
   }
@@ -550,16 +556,20 @@ export class DurableService {
 
   async completeInbox(ctx: D6Context, id: string): Promise<void> {
     await this.worker(ctx, 'durable.manage');
-    await this.database.withActor(
-      { actorId: WORKER_PRINCIPAL_ID, correlationId: ctx.correlationId },
+    const scope = requireScope(ctx);
+    await this.database.withTenant(
+      scope.organizationId,
+      clientContext(ctx, WORKER_PRINCIPAL_ID),
       (client) => completeInbox(client, id),
     );
   }
 
   async failInbox(ctx: D6Context, id: string, error: string): Promise<void> {
     await this.worker(ctx, 'durable.manage');
-    await this.database.withActor(
-      { actorId: WORKER_PRINCIPAL_ID, correlationId: ctx.correlationId },
+    const scope = requireScope(ctx);
+    await this.database.withTenant(
+      scope.organizationId,
+      clientContext(ctx, WORKER_PRINCIPAL_ID),
       (client) => failInbox(client, id, error),
     );
   }
