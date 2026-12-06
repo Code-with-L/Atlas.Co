@@ -316,8 +316,22 @@ export const TERMINAL_STATUSES: readonly ExecutionStatus[] = [
 ];
 
 /**
+ * Worker fencing for a transition out of `running`. `enforce` distinguishes a
+ * worker transition (must present a live token) from human cancellation, which
+ * deliberately has no worker lease.
+ */
+export interface WorkerLeaseGuard {
+  enforce: boolean;
+  token: string | null | undefined;
+}
+
+/**
  * Atomic update + history. The previous status is captured by a locked CTE in
  * the same statement, so the recorded transition cannot drift from the update.
+ * When a worker transitions out of `running`, the UPDATE itself verifies the
+ * exact lease token and an unexpired lease in PostgreSQL time — not in the
+ * service layer — so a lease that expires or is superseded after the service
+ * check cannot mutate the execution.
  */
 export async function transitionExecution(
   client: Queryable,
@@ -329,6 +343,7 @@ export async function transitionExecution(
   reason: string | null,
   failureClass: 'transient' | 'permanent' | null,
   outcome: Record<string, unknown> | null,
+  workerLease: WorkerLeaseGuard = { enforce: false, token: undefined },
 ): Promise<ExecutionRow | null> {
   const result = await client.query<ExecutionRow>(
     `WITH current AS (
@@ -352,6 +367,15 @@ export async function transitionExecution(
            lease_expires_at = CASE WHEN $5 IN ('completed','failed','cancelled','dead_letter','unknown') THEN NULL ELSE e.lease_expires_at END
        FROM current c
        WHERE e.id = c.id
+         AND (
+           NOT $10::boolean
+           OR c.from_status <> 'running'
+           OR (
+             $11 IS NOT NULL
+             AND e.lease_token::text = $11
+             AND e.lease_expires_at > now()
+           )
+         )
        RETURNING e.*, c.from_status
      ),
      history AS (
@@ -372,6 +396,8 @@ export async function transitionExecution(
       outcome ? JSON.stringify(outcome) : null,
       reason,
       actorId,
+      workerLease.enforce,
+      workerLease.token ?? null,
     ],
   );
   return result.rows[0] ?? null;

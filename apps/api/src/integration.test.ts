@@ -4,8 +4,10 @@ import test from 'node:test';
 import pg from 'pg';
 import { pino } from 'pino';
 import { createApp } from './app.js';
+import { getExecution, transitionExecution } from './d6/repository.js';
 import type { DurableService } from './d6/service.js';
 import { loadConfig } from './config.js';
+import { WORKER_PRINCIPAL_ID } from './identity/principal.js';
 import { Database } from './db/database.js';
 import { verifyOidcToken } from './identity/oidc.js';
 import { createServices } from './services/index.js';
@@ -1178,6 +1180,210 @@ test('D.6 durable approval, execution, outbox and inbox survive replay and failu
     body: { decision: 'approved' },
   });
   assert.equal(denied.status, 403);
+});
+
+test('D.6 SQL predicate fences stale and expired execution leases', async () => {
+  assert.ok(durable);
+  assert.ok(appDatabase);
+  const svc = durable as DurableService;
+  const scope = { organizationId, workspaceId };
+  const workerContext = { scope, correlationId: 'd6-lease-guard' };
+  const durableHeaders = {
+    'x-atlas-organization': organizationId,
+    'x-atlas-workspace': workspaceId,
+  };
+  const operation = () => ({
+    operationType: 'crm.update',
+    parameters: { name: 'Lease Guard' },
+    resourceType: 'crm_record',
+    resourceId: '11111111-1111-4111-8111-111111111111',
+    resourceVersion: '1',
+  });
+
+  async function createExecution(key: string): Promise<string> {
+    const created = await request('POST', '/v1/durable/executions', {
+      cookies: ownerCookies,
+      headers: durableHeaders,
+      body: { operation: operation(), idempotencyKey: key },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.id as string;
+    await svc.transitionExecution(workerContext, id, { toStatus: 'queued' });
+    return id;
+  }
+
+  async function snapshot(id: string) {
+    return appDatabase!.withTenant(
+      organizationId,
+      { actorId: WORKER_PRINCIPAL_ID, correlationId: 'd6-lease-snapshot' },
+      async (client) => {
+        const execution = await client.query<{
+          status: string;
+          lease_token: string | null;
+        }>(`SELECT status, lease_token FROM wf_execution WHERE id = $1`, [id]);
+        const count = async (sql: string) => {
+          const result = await client.query<{ count: string }>(sql, [id]);
+          return Number(result.rows[0]?.count ?? '0');
+        };
+        return {
+          status: execution.rows[0]?.status ?? 'missing',
+          leaseToken: execution.rows[0]?.lease_token ?? null,
+          transitions: await count(
+            `SELECT count(*)::text AS count FROM wf_execution_transition WHERE execution_id = $1`,
+          ),
+          outbox: await count(
+            `SELECT count(*)::text AS count FROM wf_outbox WHERE aggregate_id = $1`,
+          ),
+          reconciliation: await count(
+            `SELECT count(*)::text AS count FROM wf_reconciliation WHERE execution_id = $1`,
+          ),
+          audit: await count(
+            `SELECT count(*)::text AS count FROM audit_event WHERE resource_id = $1`,
+          ),
+        };
+      },
+    );
+  }
+
+  function assertUnchanged(
+    before: Awaited<ReturnType<typeof snapshot>>,
+    after: Awaited<ReturnType<typeof snapshot>>,
+  ) {
+    for (const field of [
+      'status',
+      'leaseToken',
+      'transitions',
+      'outbox',
+      'reconciliation',
+      'audit',
+    ] as const) {
+      assert.equal(after[field], before[field], `${field} changed after a rejected transition`);
+    }
+  }
+
+  const fencedUpdate = (id: string, token: string | null) =>
+    appDatabase!.withTenant(
+      organizationId,
+      { actorId: WORKER_PRINCIPAL_ID, correlationId: 'd6-lease-sql' },
+      (client) =>
+        transitionExecution(
+          client,
+          scope,
+          id,
+          'completed',
+          ['running'],
+          WORKER_PRINCIPAL_ID,
+          null,
+          null,
+          null,
+          { enforce: true, token },
+        ),
+    );
+
+  // A valid, unexpired token still succeeds through the fenced service path.
+  const validId = await createExecution('lease-guard-valid');
+  const validClaim = await svc.claimExecution(workerContext, 'worker-valid', 300);
+  assert.equal(validClaim?.id, validId);
+  const validDone = await svc.transitionExecution(workerContext, validId, {
+    toStatus: 'completed',
+    leaseToken: validClaim?.lease_token ?? '',
+  });
+  assert.equal(validDone.status, 'completed');
+
+  // Missing and incorrect tokens are rejected by the SQL guard with no side effects.
+  const missingId = await createExecution('lease-guard-missing');
+  const missingClaim = await svc.claimExecution(workerContext, 'worker-missing', 300);
+  assert.equal(missingClaim?.id, missingId);
+  const beforeMissing = await snapshot(missingId);
+  await assert.rejects(
+    () => svc.transitionExecution(workerContext, missingId, { toStatus: 'completed' }),
+    (error: unknown) => (error as { status?: number }).status === 409,
+  );
+  assert.equal(await fencedUpdate(missingId, null), null);
+  assert.equal(await fencedUpdate(missingId, '00000000-0000-0000-0000-000000000099'), null);
+  assertUnchanged(beforeMissing, await snapshot(missingId));
+
+  // A superseded worker cannot complete after another worker reclaims the lease.
+  const supersededId = await createExecution('lease-guard-superseded');
+  const workerA = await svc.claimExecution(workerContext, 'worker-a', 0);
+  assert.equal(workerA?.id, supersededId);
+  const workerB = await svc.claimExecution(workerContext, 'worker-b', 300);
+  assert.equal(workerB?.id, supersededId);
+  assert.ok(workerA?.lease_token && workerB?.lease_token);
+  assert.notEqual(workerA.lease_token, workerB.lease_token);
+  const beforeSuperseded = await snapshot(supersededId);
+  await assert.rejects(
+    () =>
+      svc.transitionExecution(workerContext, supersededId, {
+        toStatus: 'completed',
+        leaseToken: workerA.lease_token ?? '',
+      }),
+    (error: unknown) => (error as { status?: number }).status === 409,
+  );
+  assert.equal(await fencedUpdate(supersededId, workerA.lease_token ?? ''), null);
+  assertUnchanged(beforeSuperseded, await snapshot(supersededId));
+  const fencedDone = await svc.transitionExecution(workerContext, supersededId, {
+    toStatus: 'completed',
+    leaseToken: workerB.lease_token ?? '',
+  });
+  assert.equal(fencedDone.status, 'completed');
+
+  // Deterministic expiry race: service-style validation passes, then the lease
+  // expires inside the same transaction before the real guarded UPDATE runs.
+  const raceId = await createExecution('lease-guard-race');
+  const raceClaim = await svc.claimExecution(workerContext, 'worker-race', 300);
+  assert.equal(raceClaim?.id, raceId);
+  const beforeRace = await snapshot(raceId);
+  await appDatabase!.withTenant(
+    organizationId,
+    { actorId: WORKER_PRINCIPAL_ID, correlationId: 'd6-lease-expiry-race' },
+    async (client) => {
+      const row = await getExecution(client, scope, raceId);
+      assert.ok(row);
+      assert.equal(row.status, 'running');
+      assert.equal(row.lease_token, raceClaim?.lease_token);
+      assert.ok(row.lease_expires_at && row.lease_expires_at.getTime() > Date.now());
+      await client.query(
+        `UPDATE wf_execution SET lease_expires_at = now() - interval '1 second' WHERE id = $1`,
+        [raceId],
+      );
+      const raced = await transitionExecution(
+        client,
+        scope,
+        raceId,
+        'completed',
+        [row.status],
+        WORKER_PRINCIPAL_ID,
+        null,
+        null,
+        null,
+        { enforce: true, token: row.lease_token },
+      );
+      assert.equal(raced, null, 'the SQL lease predicate must reject the expired lease');
+    },
+  );
+  const afterRace = await snapshot(raceId);
+  assert.equal(afterRace.status, 'running');
+  assert.equal(afterRace.transitions, beforeRace.transitions);
+  assert.equal(afterRace.outbox, beforeRace.outbox);
+  assert.equal(afterRace.reconciliation, beforeRace.reconciliation);
+  assert.equal(afterRace.audit, beforeRace.audit);
+  const recovered = await svc.recoverExpiredExecutions(workerContext);
+  assert.ok(recovered.some((item) => item.id === raceId));
+  const afterRecovery = await snapshot(raceId);
+  assert.equal(afterRecovery.status, 'unknown');
+  assert.equal(afterRecovery.reconciliation, beforeRace.reconciliation + 1);
+
+  // Human cancellation remains independent of worker lease fencing.
+  const cancelId = await createExecution('lease-guard-cancel');
+  const cancelClaim = await svc.claimExecution(workerContext, 'worker-cancel', 300);
+  assert.equal(cancelClaim?.id, cancelId);
+  const cancelled = await request('POST', `/v1/durable/executions/${cancelId}/cancel`, {
+    cookies: ownerCookies,
+    headers: durableHeaders,
+  });
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+  assert.equal((cancelled.body as { status: string }).status, 'cancel_requested');
 });
 
 test('workspace boundaries, explicit deny and last-owner invariants hold', async () => {

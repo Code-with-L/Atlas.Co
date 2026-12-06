@@ -492,6 +492,7 @@ export class DurableService {
           input.reason ?? null,
           input.failureClass ?? null,
           input.outcome ?? null,
+          { enforce: true, token: input.leaseToken ?? null },
         );
         if (!updated) throw conflict('Execution changed concurrently.');
         if (input.toStatus === 'unknown' || input.toStatus === 'dead_letter') {
@@ -552,6 +553,7 @@ export class DurableService {
           'Cancellation requested',
           null,
           null,
+          { enforce: false, token: undefined },
         );
         if (!updated) throw conflict('Execution changed concurrently.');
         await writeAudit(
