@@ -51,6 +51,24 @@ A concurrent identical request that loses the approval-consumption race re-reads
 
 `wf_execution.requested_by` preserves the principal who initiated the request: the approval requester for approved executions and the authenticated human for unapproved ones. `principal_id` carries the same authorization principal. The worker/service identity is recorded separately in `executor_id` and `lease_owner` when a worker claims the execution. Audit entries record both `requesterId` and `executorId`, so a worker transition cannot overwrite the originating principal or its delegation context.
 
+### SQL-level execution lease guard
+
+`DurableService.transitionExecution()` keeps its early validation, but enforcement lives in `repository.transitionExecution()`. A locked CTE selects the current row under the expected status, and the guarded UPDATE itself requires, when the current status is `running`, that the supplied token equals the stored `lease_token` and that `lease_expires_at > now()` in PostgreSQL time:
+
+```
+AND (
+  NOT $10::boolean
+  OR c.from_status <> 'running'
+  OR (
+    $11::text IS NOT NULL
+    AND e.lease_token::text = $11::text
+    AND e.lease_expires_at > now()
+  )
+)
+```
+
+`$10` distinguishes worker transitions from human cancellation; a human cancellation never needs a worker token and keeps its expected-status concurrency protection. No history row is inserted unless the guarded UPDATE returns a row, and outbox/reconciliation/audit writes happen only after that success. Both worker call sites pass `{ enforce: true, token }`; cancellation passes `{ enforce: false }`. Explicit expired-lease recovery remains a separate system path, not a worker transition.
+
 ## 5. Outbox/inbox, lease fencing and recovery
 
 `wf_outbox` commits with the business state change. `wf_inbox` deduplicates on `(organization, workspace, consumer, event_id)`. Worker operations run inside transaction-local tenant context. Both use leases, `SKIP LOCKED`, attempt counters and bounded retry (five attempts, then `dead_letter`).
@@ -95,9 +113,11 @@ Unit tests cover canonical fingerprinting (including forged server fields), stri
 
 `npm run check`: typecheck, lint, format, API and web unit tests and production builds — all passed. API unit tests: **35 passed**. Web tests: **35 passed**.
 
-Hosted PostgreSQL workflow: `https://github.com/Code-with-L/Atlas.Co/actions/runs/47571180587`. Both migrations (`20261207000000_durable_execution`, `20261208000000_durable_execution_corrections`) applied successfully. Integration suite: **15 tests, 15 passed, 0 failed, 0 skipped**. The disposable CI container was stopped and removed.
+Hosted PostgreSQL workflow: `https://github.com/Code-with-L/Atlas.Co/actions/runs/47632571928`. Both migrations (`20261207000000_durable_execution`, `20261208000000_durable_execution_corrections`) applied successfully. Integration suite: **16 tests, 16 passed, 0 failed, 0 skipped**. The disposable CI container was stopped and removed.
 
-Evidence includes: first approved initiation succeeds; identical replay returns the same execution with the approval consumed exactly once; changed parameters/resource version and a different approval conflict on the same key; concurrent identical requests create one execution; forged binding fields are rejected; requester identity is preserved; claim history records the real prior state; stale outbox/inbox and execution lease tokens are rejected after reclaim; duplicate delivery is harmless; bounded poison handling; expired-running recovery, duplicate recovery, active-lease protection and explicit reconciliation; cross-tenant denial, explicit deny and audit evidence for claim and recovery.
+SQL-level lease evidence (new hosted test): a valid unexpired token transitions successfully; missing, incorrect and superseded tokens are rejected by the real repository UPDATE; the expiry-race test validates the service-equivalent lease state, deterministically expires the lease inside the same PostgreSQL transaction, then calls the guarded UPDATE and asserts no transition history, outbox, reconciliation or audit rows are written; the same execution is then moved to `unknown` by expired-running recovery with reconciliation evidence; human cancellation still succeeds from `running` without a worker token.
+
+Other evidence: first approved initiation succeeds; identical replay returns the same execution with the approval consumed exactly once; changed parameters/resource version and a different approval conflict on the same key; concurrent identical requests create one execution; forged binding fields are rejected; requester identity is preserved; claim history records the real prior state; stale outbox/inbox tokens are rejected after reclaim; duplicate delivery is harmless; bounded poison handling; duplicate recovery, active-lease protection and explicit reconciliation; cross-tenant denial, explicit deny and audit evidence for claim and recovery.
 
 ## 9. Limitations and unresolved decisions
 
