@@ -371,8 +371,8 @@ export async function transitionExecution(
            NOT $10::boolean
            OR c.from_status <> 'running'
            OR (
-             $11 IS NOT NULL
-             AND e.lease_token::text = $11
+             $11::text IS NOT NULL
+             AND e.lease_token::text = $11::text
              AND e.lease_expires_at > now()
            )
          )
