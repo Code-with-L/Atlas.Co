@@ -700,7 +700,7 @@ test('D.7 governed agent platform: registry, identity, tools, approvals, budgets
   const normalRun = await request('POST', `/v1/agents/${agentId}/runs`, {
     cookies: ownerCookies,
     headers,
-    body: { input: 'show tasks', idempotencyKey: 'd7-run-1' },
+    body: { input: 'find records', idempotencyKey: 'd7-run-1' },
   });
   assert.equal(normalRun.status, 201, JSON.stringify(normalRun.body));
   assert.equal(normalRun.body.run.status, 'completed');
@@ -897,7 +897,7 @@ test('D.7 governed agent platform: registry, identity, tools, approvals, budgets
   const pinnedRun = await request('POST', `/v1/agents/${agentId}/runs`, {
     cookies: ownerCookies,
     headers,
-    body: { input: 'show tasks', idempotencyKey: 'd7-run-pinned' },
+    body: { input: 'find records', idempotencyKey: 'd7-run-pinned' },
   });
   assert.equal(pinnedRun.status, 201);
   assert.equal(pinnedRun.body.run.agent_version_id, versionTwo.body.id);
