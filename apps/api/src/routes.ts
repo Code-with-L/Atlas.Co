@@ -7,6 +7,7 @@ import { createMeRouter } from './routes/me.js';
 import { createTenancyRouter } from './routes/tenancy.js';
 import { createDashboardRouter, createWorkRouter } from './routes/work.js';
 import { createDurableRouter } from './routes/durable.js';
+import { createAgentsRouter } from './routes/agents.js';
 import type { Services } from './services/index.js';
 
 export function createV1Router(config: Config, services: Services = {}): Router {
@@ -33,6 +34,7 @@ export function createV1Router(config: Config, services: Services = {}): Router 
   router.use('/work', createWorkRouter(services.work));
   router.use('/dashboard', createDashboardRouter(services.work));
   router.use('/durable', createDurableRouter(services.durable));
+  router.use('/agents', createAgentsRouter(services.agents));
   router.use(
     '/',
     createTenancyRouter({

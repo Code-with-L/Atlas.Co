@@ -462,6 +462,46 @@ export async function claimExecution(
   return result.rows[0] ?? null;
 }
 
+/** Targeted claim used when the caller already owns a specific execution id. */
+export async function claimExecutionById(
+  client: Queryable,
+  scope: Scope,
+  id: string,
+  leaseOwner: string,
+  leaseSeconds: number,
+): Promise<ExecutionRow | null> {
+  const result = await client.query<ExecutionRow>(
+    `WITH candidate AS (
+       SELECT id, status AS from_status
+       FROM wf_execution
+       WHERE organization_id = $1 AND workspace_id = $2 AND id = $3
+         AND status IN ('queued','approved')
+         AND (lease_expires_at IS NULL OR lease_expires_at <= now())
+       FOR UPDATE SKIP LOCKED LIMIT 1
+     ),
+     claimed AS (
+       UPDATE wf_execution e
+       SET status = 'running', lease_owner = $4, lease_token = gen_random_uuid(),
+           lease_expires_at = now() + ($5 * interval '1 second'),
+           attempt = e.attempt + 1, updated_at = now()
+       FROM candidate c
+       WHERE e.id = c.id
+       RETURNING e.*, c.from_status
+     ),
+     history AS (
+       INSERT INTO wf_execution_transition
+         (organization_id, workspace_id, execution_id, from_status, to_status, actor_id, reason, detail)
+       SELECT $1, $2, id, from_status, 'running', $6::uuid, NULL,
+              jsonb_build_object('leaseOwner', $4, 'targeted', true)
+       FROM claimed
+       RETURNING id
+     )
+     SELECT * FROM claimed`,
+    [scope.organizationId, scope.workspaceId, id, leaseOwner, leaseSeconds, WORKER_PRINCIPAL_ID],
+  );
+  return result.rows[0] ?? null;
+}
+
 /**
  * Move expired running executions to UNKNOWN with durable reconciliation and
  * history. Active leases are never selected; duplicate recovery is a no-op.

@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth-context.js';
 import { CrmListsPage, CrmRecordDetailPage, CrmRecordsPage, PipelinesPage } from './crm-pages.js';
 import { DashboardPage, TaskDetailPage, TasksPage } from './work-pages.js';
+import { AgentDetailPage, AgentRunDetailPage, AgentsPage } from './agent-pages.js';
 import {
   AccessDeniedPage,
   AccountPage,
@@ -178,6 +179,30 @@ export function App(): JSX.Element {
           element={
             <RequireAuth>
               <DashboardPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path={APP_ROUTES.agents}
+          element={
+            <RequireAuth>
+              <AgentsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/agents/runs/:id"
+          element={
+            <RequireAuth>
+              <AgentRunDetailPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/agents/:id"
+          element={
+            <RequireAuth>
+              <AgentDetailPage />
             </RequireAuth>
           }
         />

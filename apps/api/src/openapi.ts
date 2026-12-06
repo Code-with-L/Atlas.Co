@@ -245,6 +245,66 @@ export const openApiDocument = {
         responses: { '200': { description: 'Reconciliation resolved.' } },
       },
     },
+    '/v1/agents': {
+      get: {
+        operationId: 'listAgents',
+        summary: 'List permitted managed agents.',
+        responses: { '200': { description: 'Agents.' } },
+      },
+      post: {
+        operationId: 'createAgent',
+        summary: 'Create a managed agent with an immutable version and named agent principal.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/AgentDefinition' } },
+          },
+        },
+        responses: { '201': { description: 'Agent and version created.' } },
+      },
+    },
+    '/v1/agents/tools': {
+      get: {
+        operationId: 'listAgentTools',
+        summary: 'List ATLAS-owned registered tools with normalized contracts.',
+        responses: { '200': { description: 'Registered tools.' } },
+      },
+    },
+    '/v1/agents/runs': {
+      get: {
+        operationId: 'listAgentRuns',
+        summary: 'List permitted durable agent runs.',
+        responses: { '200': { description: 'Agent runs.' } },
+      },
+    },
+    '/v1/agents/runs/{id}': {
+      get: {
+        operationId: 'getAgentRun',
+        summary: 'Inspect an agent run status, outcome, exact approval and trace.',
+        responses: { '200': { description: 'Run detail.' } },
+      },
+    },
+    '/v1/agents/runs/{id}/cancel': {
+      post: {
+        operationId: 'cancelAgentRun',
+        summary: 'Activate the kill switch for an authorised run.',
+        responses: { '200': { description: 'Run halted.' } },
+      },
+    },
+    '/v1/agents/runs/{id}/resume': {
+      post: {
+        operationId: 'resumeAgentRun',
+        summary: 'Resume an awaiting-approval run using the D.6 one-time approval.',
+        responses: { '200': { description: 'Run resumed.' } },
+      },
+    },
+    '/v1/agents/{id}/runs': {
+      post: {
+        operationId: 'startAgentRun',
+        summary: 'Start a governed agent execution with a provider-neutral runtime.',
+        responses: { '201': { description: 'Run created and outcome recorded.' } },
+      },
+    },
     '/health/live': {
       get: {
         operationId: 'getLiveness',
@@ -350,6 +410,28 @@ export const openApiDocument = {
           operation: { $ref: '#/components/schemas/OperationIntent' },
           idempotencyKey: { type: 'string' },
           approvalId: { type: 'string', format: 'uuid' },
+        },
+      },
+      AgentDefinition: {
+        type: 'object',
+        required: ['name', 'instructions', 'toolKeys'],
+        additionalProperties: false,
+        properties: {
+          name: { type: 'string' },
+          description: { type: 'string' },
+          instructions: { type: 'string' },
+          toolKeys: { type: 'array', items: { type: 'string' } },
+          budget: { $ref: '#/components/schemas/AgentBudget' },
+          providerAdapter: { type: 'string', enum: ['mock-deterministic'] },
+        },
+      },
+      AgentBudget: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          maxSteps: { type: 'integer' },
+          maxToolCalls: { type: 'integer' },
+          maxProviderCalls: { type: 'integer' },
         },
       },
       ApiError: {

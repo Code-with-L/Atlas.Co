@@ -1,3 +1,4 @@
+import { listRuns as listAgentRuns } from '../agent/repository.js';
 import { appendAudit } from '../authorization/audit.js';
 import type { Scope, TrustGateway } from '../authorization/gateway.js';
 import { getRecord } from '../crm/repository.js';
@@ -250,16 +251,26 @@ export class WorkService {
       const activities = workAllowed
         ? { available: true, denied: false, items: await latestActivities(client, scope, 10) }
         : { available: false, denied: true, items: [] };
-      return {
-        pipeline,
-        tasks,
-        activities,
-        executions: {
-          available: false,
-          reason: 'No agent or workflow execution records exist in this release.',
-          executions: [],
-        },
-      };
+      const agentAllowed = await this.gateway.can(
+        ctx.principal,
+        ctx.scope,
+        'agent.run.read',
+        ctx.correlationId,
+      );
+      const executions = agentAllowed
+        ? {
+            available: true,
+            denied: false,
+            executions: (await listAgentRuns(client, scope)).slice(0, 10).map((run) => ({
+              id: run.id,
+              status: run.status,
+              agentId: run.agent_id,
+              requestedBy: run.requested_by,
+              createdAt: run.created_at.toISOString(),
+            })),
+          }
+        : { available: false, denied: true, executions: [] };
+      return { pipeline, tasks, activities, executions };
     });
   }
 }

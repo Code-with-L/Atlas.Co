@@ -93,7 +93,7 @@ function mockApi(options: { denied?: boolean } = {}) {
         activities: { available: true, denied: false, items: [activity] },
         executions: {
           available: false,
-          reason: 'No agent or workflow execution records exist in this release.',
+          denied: true,
           executions: [],
         },
       });
@@ -163,7 +163,7 @@ describe('D.5 work journeys', () => {
     expect(await screen.findByText('Negotiation')).toBeTruthy();
     expect(screen.getByText('Overdue tasks')).toBeTruthy();
     expect(screen.getByText('Call happened')).toBeTruthy();
-    expect(await screen.findByText(/No agent or workflow execution records/)).toBeTruthy();
+    expect(await screen.findByText(/Agent executions are unavailable/)).toBeTruthy();
   });
 
   test('activity timeline records a note and shows chronological history', async () => {

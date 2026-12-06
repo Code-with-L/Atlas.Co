@@ -527,8 +527,38 @@ export function DashboardPage(): JSX.Element {
               />
             )}
           </Card>
-          <Card title="Agent & workflow outcomes" labelledBy="dashboard-executions-heading">
-            <StatePanel kind="empty" title="Unavailable" message={data.executions.reason} />
+          <Card title="Agent outcomes" labelledBy="dashboard-executions-heading">
+            {data.executions.denied ? (
+              <StatePanel
+                kind="denied"
+                title="Access denied"
+                message="Agent executions are unavailable."
+              />
+            ) : data.executions.executions.length === 0 ? (
+              <StatePanel
+                kind="empty"
+                title="No executions"
+                message="No agent executions have been recorded."
+              />
+            ) : (
+              <DataTable
+                caption="Recent agent executions"
+                columns={[
+                  {
+                    key: 'status',
+                    label: 'Status',
+                    render: (item) => item.status.replaceAll('_', ' '),
+                  },
+                  { key: 'agent', label: 'Agent', render: (item) => item.agentId.slice(0, 8) },
+                  {
+                    key: 'detail',
+                    label: 'Detail',
+                    render: (item) => <Link to={`/agents/runs/${item.id}`}>Inspect run</Link>,
+                  },
+                ]}
+                rows={data.executions.executions}
+              />
+            )}
           </Card>
         </>
       ) : null}

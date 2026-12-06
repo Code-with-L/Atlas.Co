@@ -123,7 +123,81 @@ export interface DashboardSummary {
   };
   tasks: { available: boolean; denied: boolean; open: number; overdue: number };
   activities: { available: boolean; denied: boolean; items: Activity[] };
-  executions: { available: boolean; reason: string; executions: unknown[] };
+  executions: {
+    available: boolean;
+    denied: boolean;
+    executions: Array<{
+      id: string;
+      status: string;
+      agentId: string;
+      requestedBy: string;
+      createdAt: string;
+    }>;
+  };
+}
+
+export interface Agent {
+  id: string;
+  organization_id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  status: 'enabled' | 'disabled';
+  agent_principal_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentVersion {
+  id: string;
+  agent_id: string;
+  version: number;
+  instructions: string;
+  tool_keys: string[];
+  budget: Record<string, number>;
+  provider_adapter: string;
+  created_at: string;
+}
+
+export interface AgentTool {
+  key: string;
+  version: string;
+  description: string;
+  requiredAction: string;
+  riskTier: string;
+  approvalRequired: boolean;
+  idempotent: boolean;
+}
+
+export interface AgentRun {
+  id: string;
+  agent_id: string;
+  agent_version_id: string;
+  agent_principal_id: string;
+  requested_by: string;
+  d6_execution_id: string | null;
+  status:
+    'queued' | 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'halted' | 'unresolved';
+  outcome: Record<string, unknown> | null;
+  halt_reason: string | null;
+  created_at: string;
+}
+
+export interface AgentTraceEvent {
+  id: string;
+  sequence: number;
+  event_type: string;
+  actor_id: string;
+  created_at: string;
+  detail: Record<string, unknown>;
+}
+
+export interface AgentRunDetail {
+  run: AgentRun;
+  trace: AgentTraceEvent[];
+  agent: Agent;
+  version: AgentVersion;
+  approval: Record<string, unknown> | null;
 }
 
 export interface OrganizationMembership {
@@ -312,4 +386,48 @@ export const api = {
   createActivity: (body: Record<string, unknown>, context: ContextHeaders) =>
     request<Activity>('/work/activities', { method: 'POST', body: JSON.stringify(body) }, context),
   dashboard: (context: ContextHeaders) => request<DashboardSummary>('/dashboard', {}, context),
+
+  agents: (context: ContextHeaders) => request<{ agents: Agent[] }>('/agents', {}, context),
+  agent: (id: string, context: ContextHeaders) =>
+    request<{ agent: Agent; versions: AgentVersion[] }>(`/agents/${id}`, {}, context),
+  createAgent: (body: Record<string, unknown>, context: ContextHeaders) =>
+    request<{ agent: Agent; version: AgentVersion }>(
+      '/agents',
+      { method: 'POST', body: JSON.stringify(body) },
+      context,
+    ),
+  createAgentVersion: (id: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<AgentVersion>(
+      `/agents/${id}/versions`,
+      { method: 'POST', body: JSON.stringify(body) },
+      context,
+    ),
+  setAgentStatus: (id: string, status: 'enabled' | 'disabled', context: ContextHeaders) =>
+    request<Agent>(`/agents/${id}/${status}`, { method: 'POST' }, context),
+  agentTools: (context: ContextHeaders) =>
+    request<{ tools: AgentTool[] }>('/agents/tools', {}, context),
+  agentRuns: (context: ContextHeaders) =>
+    request<{ runs: AgentRun[] }>('/agents/runs', {}, context),
+  agentRun: (id: string, context: ContextHeaders) =>
+    request<AgentRunDetail>(`/agents/runs/${id}`, {}, context),
+  startAgentRun: (agentId: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<{ run: AgentRun; outcome: Record<string, unknown>; trace: AgentTraceEvent[] }>(
+      `/agents/${agentId}/runs`,
+      { method: 'POST', body: JSON.stringify(body) },
+      context,
+    ),
+  resumeAgentRun: (runId: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<{ run: AgentRun; outcome: Record<string, unknown>; trace: AgentTraceEvent[] }>(
+      `/agents/runs/${runId}/resume`,
+      { method: 'POST', body: JSON.stringify(body) },
+      context,
+    ),
+  cancelAgentRun: (runId: string, context: ContextHeaders) =>
+    request<AgentRun>(`/agents/runs/${runId}/cancel`, { method: 'POST' }, context),
+  decideApproval: (id: string, decision: 'approved' | 'rejected', context: ContextHeaders) =>
+    request<{ id: string; status: string }>(
+      `/durable/approvals/${id}/decide`,
+      { method: 'POST', body: JSON.stringify({ decision }) },
+      context,
+    ),
 };

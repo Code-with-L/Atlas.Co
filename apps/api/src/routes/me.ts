@@ -20,6 +20,7 @@ const ORGANISATION_NAV: NavCheck[] = [
   { id: 'pipelines', label: 'Pipelines', path: '/pipelines', action: 'crm.read' },
   { id: 'tasks', label: 'Tasks & Activities', path: '/tasks', action: 'work.read' },
   { id: 'dashboard', label: 'Dashboard', path: '/dashboard', action: 'dashboard.read' },
+  { id: 'agents', label: 'Agents', path: '/agents', action: 'agent.run.read' },
   { id: 'workspaces', label: 'Workspaces', path: '/workspaces', action: 'workspace.read' },
   {
     id: 'organization-access',

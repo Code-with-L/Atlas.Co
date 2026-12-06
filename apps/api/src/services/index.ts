@@ -1,4 +1,6 @@
 import type { Config } from '../config.js';
+import { AgentService } from '../agent/service.js';
+import { createProvider } from '../agent/provider.js';
 import { TrustGateway } from '../authorization/gateway.js';
 import { CrmService } from '../crm/service.js';
 import { WorkService } from '../work/service.js';
@@ -23,12 +25,16 @@ export interface Services {
   crm?: CrmService;
   work?: WorkService;
   durable?: DurableService;
+  agents?: AgentService;
 }
 
 export function createServices(config: Config): Services {
   if (!config.DATABASE_URL) return {};
   const database = new Database(config.DATABASE_URL);
   const gateway = new TrustGateway(database);
+  const crm = new CrmService(database, gateway);
+  const work = new WorkService(database, gateway);
+  const durable = new DurableService(database, gateway);
   return {
     database,
     gateway,
@@ -37,8 +43,9 @@ export function createServices(config: Config): Services {
     workspaces: new WorkspaceService(database, gateway),
     memberships: new MembershipService(database, gateway),
     audit: new AuditService(database, gateway),
-    crm: new CrmService(database, gateway),
-    work: new WorkService(database, gateway),
-    durable: new DurableService(database, gateway),
+    crm,
+    work,
+    durable,
+    agents: new AgentService(database, gateway, durable, crm, work, (id) => createProvider(id)),
   };
 }

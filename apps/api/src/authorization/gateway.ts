@@ -27,6 +27,9 @@ const WORKSPACE_SPECIFIC_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'execution.read',
   'execution.manage',
   'durable.manage',
+  'agent.manage',
+  'agent.execute',
+  'agent.run.read',
 ]);
 
 const WORKER_ACTIONS: ReadonlySet<Action> = new Set<Action>(['execution.manage', 'durable.manage']);

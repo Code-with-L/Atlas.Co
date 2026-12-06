@@ -212,7 +212,9 @@ export async function listOrganizationMembers(
 ): Promise<OrganizationMembershipRow[]> {
   const result = await client.query<OrganizationMembershipRow>(
     `SELECT organization_id, user_id, role, status FROM organization_membership
-     WHERE organization_id = $1 ORDER BY user_id`,
+     WHERE organization_id = $1
+       AND user_id NOT IN (SELECT id FROM atlas_user WHERE issuer = 'atlas-agent')
+     ORDER BY user_id`,
     [organizationId],
   );
   return result.rows;
@@ -225,7 +227,9 @@ export async function listWorkspaceMembers(
 ): Promise<WorkspaceMembershipRow[]> {
   const result = await client.query<WorkspaceMembershipRow>(
     `SELECT organization_id, workspace_id, user_id, role, status FROM workspace_membership
-     WHERE organization_id = $1 AND workspace_id = $2 ORDER BY user_id`,
+     WHERE organization_id = $1 AND workspace_id = $2
+       AND user_id NOT IN (SELECT id FROM atlas_user WHERE issuer = 'atlas-agent')
+     ORDER BY user_id`,
     [organizationId, workspaceId],
   );
   return result.rows;

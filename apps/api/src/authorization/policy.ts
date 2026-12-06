@@ -23,6 +23,9 @@ export const ACTIONS = [
   'execution.read',
   'execution.manage',
   'durable.manage',
+  'agent.manage',
+  'agent.execute',
+  'agent.run.read',
 ] as const;
 
 export type Action = (typeof ACTIONS)[number];
@@ -53,6 +56,9 @@ const ADMIN_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'approval.decide',
   'execution.read',
   'execution.manage',
+  'agent.manage',
+  'agent.execute',
+  'agent.run.read',
 ]);
 const MEMBER_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'organization.read',
@@ -69,6 +75,7 @@ const MEMBER_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'approval.request',
   'approval.read',
   'execution.read',
+  'agent.run.read',
 ]);
 
 export interface DenyRule {

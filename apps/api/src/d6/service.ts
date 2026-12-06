@@ -18,6 +18,7 @@ import {
 } from './fingerprint.js';
 import {
   claimExecution,
+  claimExecutionById,
   claimInbox,
   claimOutbox,
   completeInbox,
@@ -642,6 +643,45 @@ export class DurableService {
           );
         }
         return rows;
+      },
+    );
+  }
+
+  /** Targeted worker claim for a caller that already holds a specific execution id. */
+  async claimExecutionById(
+    ctx: D6Context,
+    id: string,
+    leaseOwner: string,
+    leaseSeconds: number,
+  ): Promise<ExecutionRow | null> {
+    const auth = await this.worker(ctx, 'execution.manage');
+    const scope = requireScope(ctx);
+    return this.database.withTenant(
+      scope.organizationId,
+      clientContext(ctx, WORKER_PRINCIPAL_ID),
+      async (client) => {
+        const row = await claimExecutionById(client, scope, id, leaseOwner, leaseSeconds);
+        if (row) {
+          await writeAudit(
+            client,
+            ctx,
+            WORKER_PRINCIPAL_ID,
+            'execution.claimed',
+            'wf_execution',
+            row.id,
+            auth.reference,
+            {
+              from: row.from_status ?? null,
+              to: 'running',
+              requesterId: row.requested_by,
+              executorId: WORKER_PRINCIPAL_ID,
+              leaseOwner,
+              leaseToken: row.lease_token,
+              targeted: true,
+            },
+          );
+        }
+        return row;
       },
     );
   }
