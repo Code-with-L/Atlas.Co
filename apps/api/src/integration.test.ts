@@ -584,13 +584,13 @@ test('PD-09 tasks/activities and PD-10 dashboard are persistent, derived and aut
     pipeline: { available: boolean };
     tasks: { open: number; overdue: number };
     activities: { items: Array<{ summary: string }> };
-    executions: { available: boolean; reason: string };
+    executions: { available: boolean; denied: boolean; executions: Array<{ id: string }> };
   };
   assert.equal(summary.pipeline.available, true);
   assert.ok(summary.tasks.open >= 0);
   assert.ok(summary.activities.items.some((item) => item.summary === 'call happened'));
-  assert.equal(summary.executions.available, false);
-  assert.match(summary.executions.reason, /No agent or workflow execution records/);
+  assert.equal(summary.executions.available, true);
+  assert.ok(Array.isArray(summary.executions.executions));
 
   const auditLog = await request('GET', `/v1/organizations/${organizationId}/audit`, {
     cookies: ownerCookies,

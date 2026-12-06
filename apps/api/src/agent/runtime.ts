@@ -304,24 +304,25 @@ export class AgentRuntime {
         idempotencyKey: `agent-approval:${frame.run.id}`,
         reason: `Agent ${frame.identity.agent.name} requested ${tool.key}`,
       });
-      await updateRun(frame.client, frame.scope, frame.run.id, { status: 'awaiting_approval' });
+      const outcome = {
+        approvalId: approval.id,
+        operation: approval.fingerprint_input,
+        fingerprint: approval.operation_fingerprint,
+        expiresAt: approval.expires_at.toISOString(),
+        tool: tool.key,
+        version: tool.version,
+      };
+      await updateRun(frame.client, frame.scope, frame.run.id, {
+        status: 'awaiting_approval',
+        outcome,
+      });
       await this.trace(frame, 'approval.requested', {
         approvalId: approval.id,
         operation: approval.fingerprint_input,
         fingerprint: approval.operation_fingerprint,
         expiresAt: approval.expires_at.toISOString(),
       });
-      return {
-        status: 'awaiting_approval',
-        outcome: {
-          approvalId: approval.id,
-          operation: approval.fingerprint_input,
-          fingerprint: approval.operation_fingerprint,
-          expiresAt: approval.expires_at.toISOString(),
-          tool: tool.key,
-          version: tool.version,
-        },
-      };
+      return { status: 'awaiting_approval', outcome };
     }
 
     const consequential = tool.riskTier !== 'read_only';
