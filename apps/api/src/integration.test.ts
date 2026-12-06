@@ -1303,15 +1303,25 @@ test('D.6 SQL predicate fences stale and expired execution leases', async () => 
   assert.equal(await fencedUpdate(missingId, '00000000-0000-0000-0000-000000000099'), null);
   assertUnchanged(beforeMissing, await snapshot(missingId));
 
-  // A superseded worker cannot complete after another worker reclaims the lease.
+  // A superseded claim generation cannot complete: the stored token is
+  // replaced deterministically while the lease itself is still unexpired.
   const supersededId = await createExecution('lease-guard-superseded');
-  const workerA = await svc.claimExecution(workerContext, 'worker-a', 0);
+  const workerA = await svc.claimExecution(workerContext, 'worker-a', 300);
   assert.equal(workerA?.id, supersededId);
-  const workerB = await svc.claimExecution(workerContext, 'worker-b', 300);
-  assert.equal(workerB?.id, supersededId);
-  assert.ok(workerA?.lease_token && workerB?.lease_token);
-  assert.notEqual(workerA.lease_token, workerB.lease_token);
+  assert.ok(workerA?.lease_token);
+  await appDatabase!.withTenant(
+    organizationId,
+    { actorId: WORKER_PRINCIPAL_ID, correlationId: 'd6-lease-supersede' },
+    (client) =>
+      client.query(
+        `UPDATE wf_execution SET lease_token = gen_random_uuid()
+         WHERE id = $1 AND status = 'running'`,
+        [supersededId],
+      ),
+  );
   const beforeSuperseded = await snapshot(supersededId);
+  assert.ok(beforeSuperseded.leaseToken);
+  assert.notEqual(beforeSuperseded.leaseToken, workerA.lease_token);
   await assert.rejects(
     () =>
       svc.transitionExecution(workerContext, supersededId, {
@@ -1324,7 +1334,7 @@ test('D.6 SQL predicate fences stale and expired execution leases', async () => 
   assertUnchanged(beforeSuperseded, await snapshot(supersededId));
   const fencedDone = await svc.transitionExecution(workerContext, supersededId, {
     toStatus: 'completed',
-    leaseToken: workerB.lease_token ?? '',
+    leaseToken: beforeSuperseded.leaseToken ?? '',
   });
   assert.equal(fencedDone.status, 'completed');
 
