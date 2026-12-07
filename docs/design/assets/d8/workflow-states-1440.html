@@ -1,0 +1,89 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>D.8 workflow states and approval/recovery — 1440px</title><link rel="stylesheet" href="mockup.css"><style>body{--page-width:1440px}.state-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.state-card{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:20px}.state-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-2a);font-weight:600;margin-bottom:10px}</style></head><body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">A</span> ATLAS</div>
+    <div class="nav-label">Workspace</div>
+    <a class="nav-link" href="#">Context</a><a class="nav-link" href="#">CRM</a><a class="nav-link" href="#">Pipelines</a>
+    <a class="nav-link" href="#">Tasks &amp; Activities</a><a class="nav-link" href="#">Dashboard</a><a class="nav-link" href="#">Agents</a>
+    <a class="nav-link active" href="#">Workflows</a>
+  </aside>
+  <main class="main">
+    <div class="topbar"><span>Acme / Main workspace / Workflows</span><span class="scope">Main workspace ▾</span></div>
+    <div class="page-header">
+      <div><h1>Workflow states and recovery</h1><p class="sub">Approval, rejection, expiry, invalidation, retry, cancellation and unresolved external outcome. All approval states reuse the D.6 approval system.</p></div>
+    </div>
+    <div class="state-grid">
+      <div class="state-card">
+        <div class="state-label">Awaiting approval · pending</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Renewal approval</strong><span class="badge warning">Waiting</span></div>
+        <dl class="kv"><dt>Pinned version</dt><dd class="numeric">v2</dd><dt>Approval</dt><dd class="mono">appr_2d90 · pending</dd><dt>Step</dt><dd>3 · crm.record.update</dd></dl>
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="button primary">Approve exact operation</button><button class="button">Reject</button></div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Rejected</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Renewal approval</strong><span class="badge danger">Rejected</span></div>
+        <dl class="kv"><dt>Decision by</dt><dd class="mono">usr_91ab</dd><dt>Reason</dt><dd>Stage change needs a new quote.</dd><dt>Operation</dt><dd>Not admitted · no mutation</dd></dl>
+        <div class="notice" style="margin-top:12px">The instance is closed as rejected. A new instance or new approval is required; the original history is immutable.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Expired / invalidated</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Lead follow-up</strong><span class="badge danger">Invalidated</span></div>
+        <dl class="kv"><dt>Cause</dt><dd>Resource version changed 7 → 8</dd><dt>Approval</dt><dd class="mono">appr_1c44 · unconsumed</dd><dt>Action</dt><dd>Fresh authorization and approval required</dd></dl>
+        <div class="notice danger" style="margin-top:12px">Fingerprint mismatch at admission. The old approval can never be reused.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Retrying · transient</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Opportunity handoff</strong><span class="badge warning">Retrying</span></div>
+        <dl class="kv"><dt>Attempt</dt><dd class="numeric">2 of configured limit</dd><dt>Backoff</dt><dd>Capped exponential with jitter · AD-15 value pending</dd><dt>Failure class</dt><dd>transient</dd></dl>
+        <div class="meta" style="margin-top:12px">Idempotency key stable across attempts. Queue state is not shown as workflow truth.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Cancel requested</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Stale deal cleanup</strong><span class="badge ink">Cancel requested</span></div>
+        <dl class="kv"><dt>Requested by</dt><dd class="mono">usr_3ad1</dd><dt>Boundary</dt><dd>Checked before the next external call</dd><dt>Completed effects</dt><dd>Recorded for compensation or follow-up</dd></dl>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Unresolved external outcome</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Partner sync</strong><span class="badge warning">Unresolved</span></div>
+        <dl class="kv"><dt>External key</dt><dd class="mono">ext_op_55e1</dd><dt>Last known</dt><dd>Request sent; acknowledgement not confirmed</dd><dt>Replay</dt><dd>Blocked until reconciliation</dd></dl>
+        <div class="notice warning" style="margin-top:12px">No exactly-once external effect is claimed. An authorised operator must reconcile before re-execution.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Completed</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Opportunity handoff</strong><span class="badge success">Completed</span></div>
+        <dl class="kv"><dt>Steps</dt><dd>2 of 2 recorded</dd><dt>Pinned version</dt><dd class="numeric">v1</dd><dt>History</dt><dd>Append-only · actor/input/output/outcome</dd></dl>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Failed · permanent → dead letter</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Renewal approval</strong><span class="badge danger">Dead letter</span></div>
+        <dl class="kv"><dt>Classification</dt><dd>permanent</dd><dt>Replay</dt><dd>Controlled, authorised, current permissions</dd><dt>Original history</dt><dd>Immutable</dd></dl>
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="button">Inspect failure</button><button class="button">Request replay</button></div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Loading · neutral skeleton</div>
+        <div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:80%"></div><div class="skeleton" style="width:60%"></div>
+        <div class="meta" style="margin-top:12px">Loading workflow execution… no partial unauthorized data is exposed.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Empty</div>
+        <h3>No executions</h3>
+        <p class="meta">This workflow has not run in the selected workspace. Start it manually if you have permission, or wait for its trigger.</p>
+        <button class="button" style="margin-top:8px">Start workflow</button>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Denied</div>
+        <h3>Access denied</h3>
+        <p class="meta">You do not have permission to view workflow executions in this workspace.</p>
+        <p class="meta">Reference <span class="mono">8f31c0…</span></p>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Error</div>
+        <h3>Could not complete the request</h3>
+        <p class="meta">Execution history could not be loaded. Try again. No workflow state was changed.</p>
+        <p class="meta">Reference <span class="mono">b2907e…</span></p>
+        <button class="button" style="margin-top:8px">Try again</button>
+      </div>
+    </div>
+  </main>
+</div>
+</body></html>

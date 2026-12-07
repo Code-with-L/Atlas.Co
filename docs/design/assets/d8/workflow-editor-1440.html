@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>S-18 Workflow editor — 1440px</title><link rel="stylesheet" href="mockup.css"><style>body{--page-width:1440px}</style></head><body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">A</span> ATLAS</div>
+    <div class="nav-label">Workspace</div>
+    <a class="nav-link" href="#">Context</a><a class="nav-link" href="#">CRM</a><a class="nav-link" href="#">Pipelines</a>
+    <a class="nav-link" href="#">Tasks &amp; Activities</a><a class="nav-link" href="#">Dashboard</a><a class="nav-link" href="#">Agents</a>
+    <a class="nav-link active" href="#">Workflows</a>
+  </aside>
+  <main class="main">
+    <div class="topbar"><span>Acme / Main workspace / Workflows</span><span class="scope">Main workspace ▾</span></div>
+    <div class="page-header">
+      <div><h1>Lead qualification follow-up</h1><p class="sub">Structured configuration of a draft definition. Publishing creates an immutable version.</p></div>
+      <div style="display:flex;gap:10px"><button class="button">Save draft</button><button class="button primary">Review &amp; publish</button></div>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="card">
+          <div class="card-head"><h2>Definition</h2><span class="badge ink">Draft · based on published v3</span></div>
+          <div class="field"><label for="wf-name">Workflow name</label><input id="wf-name" value="Lead qualification follow-up"></div>
+          <div class="field"><label for="wf-desc">Description</label><input id="wf-desc" value="Create a follow-up task and request approval before updating the record."><div class="help">Shown to approvers and operators inspecting execution history.</div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Trigger</h2><span class="meta">Exactly one trigger per definition</span></div>
+          <div class="field"><label for="trig">Trigger type</label><select id="trig"><option>Record event</option><option>Schedule</option><option>Manual</option><option>Internal event</option></select></div>
+          <div class="kv">
+            <dt>Object</dt><dd>CRM record · customer</dd>
+            <dt>Event</dt><dd>Record created or stage changed to Qualified</dd>
+            <dt>Tenant scope</dt><dd>Resolved from the authenticated workspace at runtime</dd>
+            <dt>Trigger deduplication</dt><dd>Stable event key; duplicate delivery cannot create a second instance</dd>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Typed steps</h2><button class="button">Add step</button></div>
+          <div class="step-row"><div class="step-num">1</div><div><strong>Lookup CRM record</strong><div class="action">Action · crm.record.lookup · read_only<br>Input: recordId (uuid) from trigger · Output: record reference</div></div><span class="badge ink">Valid</span></div>
+          <div class="step-row"><div class="step-num">2</div><div><strong>Create follow-up task</strong><div class="action">Action · work.task.create · low_risk_write<br>Input: title (string, 1–200), relatedRecordId (uuid) · Permission: work.create</div></div><span class="badge ink">Valid</span></div>
+          <div class="step-row"><div class="step-num">3</div><div><strong>Request approval to update record</strong><div class="action">Action · crm.record.update · approval_required<br>Exact operation: recordId + patch.stage · D.6 approval bound to workflow identity/version, step, principal, tenant, resource version and normalized parameters</div></div><span class="badge warning">Approval required</span></div>
+          <div class="step-row"><div class="step-num">4</div><div><strong>Append completion history</strong><div class="action">System step · durable step record with actor, input, output and outcome (AR-045)</div></div><span class="badge ink">Valid</span></div>
+        </div>
+        <div class="card">
+          <h2>Conditions</h2>
+          <p class="meta">Supported conditions evaluate typed trigger and step outputs only. No free-form expression or code step is available.</p>
+          <div class="field" style="margin-top:12px"><label for="cond">Continue when</label><select id="cond"><option>record.stage equals "Qualified"</option><option>Always</option></select></div>
+        </div>
+      </div>
+      <aside>
+        <div class="card">
+          <h2>Publish</h2>
+          <div class="kv">
+            <dt>Current published</dt><dd class="numeric">v3 · immutable</dd>
+            <dt>Draft changes</dt><dd>3 changed steps</dd>
+            <dt>In-flight runs</dt><dd>2 pinned to v3 — unaffected by this draft</dd>
+            <dt>Permission</dt><dd>Requires workflow.publish authority</dd>
+          </div>
+          <div class="validation" style="margin-top:14px">1 field needs attention: step 4 output contract must declare its result schema before publishing.</div>
+        </div>
+        <div class="card">
+          <h2>Version history</h2>
+          <div class="step-row" style="grid-template-columns:1fr auto"><div><strong class="numeric">v3</strong><div class="meta">Published · 04 Dec 2026</div></div><span class="badge success">Active</span></div>
+          <div class="step-row" style="grid-template-columns:1fr auto"><div><strong class="numeric">v2</strong><div class="meta">Published · 22 Nov 2026</div></div><span class="badge ink">Archived</span></div>
+          <div class="step-row" style="grid-template-columns:1fr auto"><div><strong class="numeric">v1</strong><div class="meta">Published · 03 Nov 2026</div></div><span class="badge ink">Archived</span></div>
+        </div>
+        <div class="notice">No node-and-connector canvas, AI-generated draft or marketplace template is provided in this release.</div>
+      </aside>
+    </div>
+  </main>
+</div>
+</body></html>

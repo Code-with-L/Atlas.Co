@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="1899" viewBox="0 0 390 1899"><title>S-19 Workflow execution detail — 390px</title><foreignObject width="390" height="1899"><div xmlns="http://www.w3.org/1999/xhtml" style="width:390px;min-height:1899px;"><style>:root { --workspace: #F6F7F0; --surface: #FFFFFF; --surface-2: #F5F5F5; --ink: #1F1F1F; --text: #202020; --text-2: #777777; --text-2a: #6B6B6B; --border: #E5E5E5; --divider: #EEEEEE; --success: #2F7A4F; --success-surface: #E8F3EC; --warning: #8A5A00; --warning-surface: #FBF3E5; --danger: #A4262C; --danger-surface: #FBECEC; --hover: #333333; --font: 'Geist Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0px; padding: 0px; background: var(--workspace); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 20px; }
+body { width: var(--page-width, 1440px); min-height: 900px; }
+.shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+.sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 24px 16px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; margin-bottom: 32px; }
+.brand-mark { display: inline-flex; width: 28px; height: 28px; background: var(--ink); color: rgb(255, 255, 255); align-items: center; justify-content: center; border-radius: 4px; font-size: 13px; }
+.nav-label { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-2a); text-transform: uppercase; letter-spacing: 0.06em; margin: 20px 0px 8px; }
+.nav-link { display: block; padding: 8px 10px; border-radius: 4px; color: var(--text); text-decoration: none; margin-bottom: 2px; }
+.nav-link.active { background: var(--surface-2); border-left: 3px solid var(--ink); font-weight: 600; }
+.main { padding: 28px 36px 48px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; color: var(--text-2a); font-size: 13px; margin-bottom: 20px; }
+.scope { border: 1px solid var(--border); background: var(--surface); border-radius: 4px; padding: 6px 10px; }
+.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 24px; }
+h1 { font-size: 24px; line-height: 32px; font-weight: 600; margin: 0px 0px 4px; }
+h2 { font-size: 18px; line-height: 24px; font-weight: 600; margin: 0px 0px 12px; }
+h3 { font-size: 16px; line-height: 22px; font-weight: 600; margin: 0px 0px 8px; }
+p.sub { color: var(--text-2a); margin: 0px; max-width: 720px; }
+.meta { font-size: 12px; line-height: 16px; color: var(--text-2a); }
+.mono, .numeric { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px; padding: 8px 14px; font-size: 14px; font-weight: 500; cursor: pointer; }
+.button.primary { background: var(--ink); border-color: var(--ink); color: rgb(255, 255, 255); }
+.button.danger { color: var(--danger); border-color: var(--danger); }
+.button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; margin-bottom: 20px; }
+.card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+input, select { border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; font: inherit; color: var(--text); background: var(--surface); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-2a); padding: 10px 12px; border-bottom: 1px solid var(--border); }
+td { padding: 14px 12px; border-bottom: 1px solid var(--divider); vertical-align: top; }
+tr:last-child td { border-bottom-width: medium; border-bottom-style: none; border-bottom-color: currentcolor; }
+.badge { display: inline-flex; align-items: center; border-radius: 4px; padding: 2px 8px; font-size: 12px; line-height: 16px; font-weight: 600; border: 1px solid transparent; }
+.badge.ink { background: var(--surface-2); color: var(--ink); border-color: var(--border); }
+.badge.success { background: var(--success-surface); color: var(--success); }
+.badge.warning { background: var(--warning-surface); color: var(--warning); }
+.badge.danger { background: var(--danger-surface); color: var(--danger); }
+.two-col { display: grid; grid-template-columns: minmax(0px, 1.6fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+.field { margin-bottom: 16px; }
+.field label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.field input, .field select, .field textarea { width: 100%; }
+.field .help { color: var(--text-2a); font-size: 12px; margin-top: 4px; }
+.step-row { display: grid; grid-template-columns: 32px 1fr auto; gap: 12px; padding: 14px 0px; border-top: 1px solid var(--divider); align-items: start; }
+.step-num { width: 24px; height: 24px; border: 1px solid var(--border); border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }
+.step-row .action { color: var(--text-2a); font-size: 13px; }
+.validation { border-top-color: ; border-top-style: ; border-top-width: ; border-right-color: ; border-right-style: ; border-right-width: ; border-bottom-color: ; border-bottom-style: ; border-bottom-width: ; border-image-source: ; border-image-slice: ; border-image-width: ; border-image-outset: ; border-image-repeat: ; border-left: 3px solid var(--danger); background: var(--danger-surface); border-radius: 4px; padding: 12px; color: var(--danger); font-size: 13px; }
+.timeline { position: relative; padding-left: 20px; }
+.timeline::before { content: ""; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 1px; background: var(--border); }
+.event { position: relative; padding: 0px 0px 20px 16px; }
+.event::before { content: ""; position: absolute; left: -19px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); }
+.event.done::before { background: var(--success); border-color: var(--success); }
+.event.active::before { background: var(--ink); border-color: var(--ink); }
+.event.failed::before { background: var(--danger); border-color: var(--danger); }
+.event.warning::before { background: var(--warning); border-color: var(--warning); }
+.event-title { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.kv { display: grid; grid-template-columns: 160px 1fr; gap: 8px 12px; font-size: 13px; }
+.kv dt { color: var(--text-2a); }
+.kv dd { margin: 0px; }
+.notice { border: 1px solid var(--border); border-radius: 4px; padding: 12px 14px; background: var(--surface-2); font-size: 13px; }
+.notice.success { background: var(--success-surface); border-color: var(--success); color: var(--success); }
+.notice.warning { background: var(--warning-surface); border-color: var(--warning); color: var(--warning); }
+.notice.danger { background: var(--danger-surface); border-color: var(--danger); color: var(--danger); }
+pre.operation { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 12px; font-size: 12px; line-height: 18px; overflow: hidden; white-space: pre-wrap; word-break: break-word; margin: 0px 0px 14px; }
+.skeleton { background: var(--surface-2); border-radius: 4px; height: 14px; margin: 8px 0px; }
+a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.mobile-header { display: none; }
+@media (max-width: 700px) {
+  .shell { display: block; }
+  .sidebar { display: none; }
+  .mobile-header { display: flex; align-items: center; justify-content: space-between; background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 16px; }
+  .main { padding: 18px 16px 40px; }
+  .two-col { grid-template-columns: 1fr; }
+  .page-header { flex-direction: column; }
+  .toolbar { flex-wrap: wrap; }
+  table, thead, tbody, tr, th, td { display: block; }
+  thead { display: none; }
+  td { border-bottom: 1px solid var(--divider); padding: 8px 0px; }
+  td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--text-2a); font-weight: 600; }
+  .kv { grid-template-columns: 1fr; gap: 2px; }
+  .kv dd { margin-bottom: 8px; }
+}
+html, body { --page-width: 390px; width: 390px; min-height: 844px; }
+.shell { display: block; }
+.sidebar { display: none; }
+.mobile-header { display: flex; align-items: center; justify-content: space-between; background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 16px; }
+.main { padding: 18px 16px 40px; }
+.two-col { grid-template-columns: 1fr; }
+.page-header { flex-direction: column; }
+.toolbar { flex-wrap: wrap; }
+table, thead, tbody, tr, th, td { display: block; }
+thead { display: none; }
+td { border-bottom: 1px solid var(--divider); padding: 8px 0px; }
+td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--text-2a); font-weight: 600; }
+.kv { grid-template-columns: 1fr; gap: 2px; }
+.kv dd { margin-bottom: 8px; }</style><body style="width:390px;">
+<header class="mobile-header"><div class="brand" style="margin:0"><span class="brand-mark">A</span> ATLAS</div><button class="button">Navigation</button></header>
+<main class="main">
+  <div class="page-header">
+    <div>
+      <h1 style="font-size:24px">Lead qualification follow-up</h1>
+      <p class="sub">Pinned <span class="numeric">v3</span> · record event</p>
+      <div class="meta" style="margin-top:6px">Correlation <span class="mono">4f1c9d7e…</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2 style="margin:0">Execution state</h2><span class="badge warning">Awaiting approval</span></div>
+    <dl class="kv">
+      <dt>Instance</dt><dd class="mono">wf_ex_9f2a41</dd>
+      <dt>Definition · pinned</dt><dd>Lead qualification follow-up · <span class="numeric">v3</span></dd>
+      <dt>Requested by</dt><dd class="mono">usr_3ad1 · Owner</dd>
+      <dt>Worker principal</dt><dd class="mono">atlas-workflow-worker</dd>
+      <dt>Started</dt><dd class="numeric">08 Dec 2026, 09:41:07 UTC</dd>
+      <dt>Current step</dt><dd>3 of 4 — approval wait</dd>
+    </dl>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button class="button">View audit evidence</button>
+      <button class="button danger">Cancel workflow</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Approval request</h2>
+    <dl class="kv">
+      <dt>Status</dt><dd><span class="badge warning">Pending</span></dd>
+      <dt>Step</dt><dd>3 · crm.record.update</dd>
+      <dt>Authorization ref</dt><dd class="mono">decision:8c10…</dd>
+      <dt>Expires</dt><dd class="numeric">D.6 server-owned expiry</dd>
+    </dl>
+    <h3 style="margin-top:14px">Exact proposed operation</h3>
+    <pre class="operation">{
+  "operationType": "crm.update",
+  "parameters": {
+    "recordId": "cr_rec_8f21",
+    "patch": { "stage": "Negotiation" },
+    "workflowId": "wf_def_118",
+    "workflowVersion": "3",
+    "stepKey": "step-3"
+  },
+  "resourceId": "cr_rec_8f21",
+  "resourceVersion": "7",
+  "tenantId": "org_4a92",
+  "workspaceId": "ws_1c07"
+}</pre>
+    <div class="meta" style="margin-bottom:12px">Fingerprint <span class="mono">9b04e1…c73a</span> · rechecked at admission.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="button primary">Approve exact operation</button><button class="button">Reject</button></div>
+  </div>
+  <div class="card">
+    <h2>Step timeline</h2>
+    <div class="timeline">
+      <div class="event done"><div class="event-title"><strong>Instance created</strong><span class="meta numeric">09:41:07</span></div><div class="meta">Pinned v3 · tenant resolved server-side.</div></div>
+      <div class="event done"><div class="event-title"><strong>1 · Lookup CRM record</strong><span class="badge ink">Done</span></div><div class="meta">Permission revalidated · output recorded.</div></div>
+      <div class="event done"><div class="event-title"><strong>2 · Create follow-up task</strong><span class="badge ink">Done</span></div><div class="meta">Stable idempotency key.</div></div>
+      <div class="event active"><div class="event-title"><strong>3 · Approval to update</strong><span class="badge warning">Waiting</span></div><div class="meta">Instance quiesced · no mutation performed.</div></div>
+      <div class="event"><div class="event-title"><strong>4 · Append history</strong><span class="meta">Not started</span></div><div class="meta">Runs after approval and fresh authorization.</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Navigation</h2>
+    <p class="meta"><a href="#">Related CRM record</a> · <a href="#">Task wm_task_71c0</a> · <a href="#">Audit evidence</a></p>
+  </div>
+</main>
+
+</body></div></foreignObject></svg>

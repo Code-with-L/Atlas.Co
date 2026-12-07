@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1718" viewBox="0 0 1440 1718"><title>D.8 workflow states and approval/recovery — 1440px</title><foreignObject width="1440" height="1718"><div xmlns="http://www.w3.org/1999/xhtml" style="width:1440px;min-height:1718px;"><style>:root { --workspace: #F6F7F0; --surface: #FFFFFF; --surface-2: #F5F5F5; --ink: #1F1F1F; --text: #202020; --text-2: #777777; --text-2a: #6B6B6B; --border: #E5E5E5; --divider: #EEEEEE; --success: #2F7A4F; --success-surface: #E8F3EC; --warning: #8A5A00; --warning-surface: #FBF3E5; --danger: #A4262C; --danger-surface: #FBECEC; --hover: #333333; --font: 'Geist Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0px; padding: 0px; background: var(--workspace); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 20px; }
+body { width: var(--page-width, 1440px); min-height: 900px; }
+.shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+.sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 24px 16px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; margin-bottom: 32px; }
+.brand-mark { display: inline-flex; width: 28px; height: 28px; background: var(--ink); color: rgb(255, 255, 255); align-items: center; justify-content: center; border-radius: 4px; font-size: 13px; }
+.nav-label { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-2a); text-transform: uppercase; letter-spacing: 0.06em; margin: 20px 0px 8px; }
+.nav-link { display: block; padding: 8px 10px; border-radius: 4px; color: var(--text); text-decoration: none; margin-bottom: 2px; }
+.nav-link.active { background: var(--surface-2); border-left: 3px solid var(--ink); font-weight: 600; }
+.main { padding: 28px 36px 48px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; color: var(--text-2a); font-size: 13px; margin-bottom: 20px; }
+.scope { border: 1px solid var(--border); background: var(--surface); border-radius: 4px; padding: 6px 10px; }
+.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 24px; }
+h1 { font-size: 24px; line-height: 32px; font-weight: 600; margin: 0px 0px 4px; }
+h2 { font-size: 18px; line-height: 24px; font-weight: 600; margin: 0px 0px 12px; }
+h3 { font-size: 16px; line-height: 22px; font-weight: 600; margin: 0px 0px 8px; }
+p.sub { color: var(--text-2a); margin: 0px; max-width: 720px; }
+.meta { font-size: 12px; line-height: 16px; color: var(--text-2a); }
+.mono, .numeric { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px; padding: 8px 14px; font-size: 14px; font-weight: 500; cursor: pointer; }
+.button.primary { background: var(--ink); border-color: var(--ink); color: rgb(255, 255, 255); }
+.button.danger { color: var(--danger); border-color: var(--danger); }
+.button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; margin-bottom: 20px; }
+.card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+input, select { border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; font: inherit; color: var(--text); background: var(--surface); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-2a); padding: 10px 12px; border-bottom: 1px solid var(--border); }
+td { padding: 14px 12px; border-bottom: 1px solid var(--divider); vertical-align: top; }
+tr:last-child td { border-bottom-width: medium; border-bottom-style: none; border-bottom-color: currentcolor; }
+.badge { display: inline-flex; align-items: center; border-radius: 4px; padding: 2px 8px; font-size: 12px; line-height: 16px; font-weight: 600; border: 1px solid transparent; }
+.badge.ink { background: var(--surface-2); color: var(--ink); border-color: var(--border); }
+.badge.success { background: var(--success-surface); color: var(--success); }
+.badge.warning { background: var(--warning-surface); color: var(--warning); }
+.badge.danger { background: var(--danger-surface); color: var(--danger); }
+.two-col { display: grid; grid-template-columns: minmax(0px, 1.6fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+.field { margin-bottom: 16px; }
+.field label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.field input, .field select, .field textarea { width: 100%; }
+.field .help { color: var(--text-2a); font-size: 12px; margin-top: 4px; }
+.step-row { display: grid; grid-template-columns: 32px 1fr auto; gap: 12px; padding: 14px 0px; border-top: 1px solid var(--divider); align-items: start; }
+.step-num { width: 24px; height: 24px; border: 1px solid var(--border); border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }
+.step-row .action { color: var(--text-2a); font-size: 13px; }
+.validation { border-top-color: ; border-top-style: ; border-top-width: ; border-right-color: ; border-right-style: ; border-right-width: ; border-bottom-color: ; border-bottom-style: ; border-bottom-width: ; border-image-source: ; border-image-slice: ; border-image-width: ; border-image-outset: ; border-image-repeat: ; border-left: 3px solid var(--danger); background: var(--danger-surface); border-radius: 4px; padding: 12px; color: var(--danger); font-size: 13px; }
+.timeline { position: relative; padding-left: 20px; }
+.timeline::before { content: ""; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 1px; background: var(--border); }
+.event { position: relative; padding: 0px 0px 20px 16px; }
+.event::before { content: ""; position: absolute; left: -19px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); }
+.event.done::before { background: var(--success); border-color: var(--success); }
+.event.active::before { background: var(--ink); border-color: var(--ink); }
+.event.failed::before { background: var(--danger); border-color: var(--danger); }
+.event.warning::before { background: var(--warning); border-color: var(--warning); }
+.event-title { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.kv { display: grid; grid-template-columns: 160px 1fr; gap: 8px 12px; font-size: 13px; }
+.kv dt { color: var(--text-2a); }
+.kv dd { margin: 0px; }
+.notice { border: 1px solid var(--border); border-radius: 4px; padding: 12px 14px; background: var(--surface-2); font-size: 13px; }
+.notice.success { background: var(--success-surface); border-color: var(--success); color: var(--success); }
+.notice.warning { background: var(--warning-surface); border-color: var(--warning); color: var(--warning); }
+.notice.danger { background: var(--danger-surface); border-color: var(--danger); color: var(--danger); }
+pre.operation { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 12px; font-size: 12px; line-height: 18px; overflow: hidden; white-space: pre-wrap; word-break: break-word; margin: 0px 0px 14px; }
+.skeleton { background: var(--surface-2); border-radius: 4px; height: 14px; margin: 8px 0px; }
+a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.mobile-header { display: none; }
+@media (max-width: 700px) {
+  .shell { display: block; }
+  .sidebar { display: none; }
+  .mobile-header { display: flex; align-items: center; justify-content: space-between; background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 16px; }
+  .main { padding: 18px 16px 40px; }
+  .two-col { grid-template-columns: 1fr; }
+  .page-header { flex-direction: column; }
+  .toolbar { flex-wrap: wrap; }
+  table, thead, tbody, tr, th, td { display: block; }
+  thead { display: none; }
+  td { border-bottom: 1px solid var(--divider); padding: 8px 0px; }
+  td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--text-2a); font-weight: 600; }
+  .kv { grid-template-columns: 1fr; gap: 2px; }
+  .kv dd { margin-bottom: 8px; }
+}
+body { --page-width: 1440px; }
+.state-grid { display: grid; grid-template-columns: repeat(2, minmax(0px, 1fr)); gap: 20px; }
+.state-card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; }
+.state-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2a); font-weight: 600; margin-bottom: 10px; }</style><body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">A</span> ATLAS</div>
+    <div class="nav-label">Workspace</div>
+    <a class="nav-link" href="#">Context</a><a class="nav-link" href="#">CRM</a><a class="nav-link" href="#">Pipelines</a>
+    <a class="nav-link" href="#">Tasks &amp; Activities</a><a class="nav-link" href="#">Dashboard</a><a class="nav-link" href="#">Agents</a>
+    <a class="nav-link active" href="#">Workflows</a>
+  </aside>
+  <main class="main">
+    <div class="topbar"><span>Acme / Main workspace / Workflows</span><span class="scope">Main workspace ▾</span></div>
+    <div class="page-header">
+      <div><h1>Workflow states and recovery</h1><p class="sub">Approval, rejection, expiry, invalidation, retry, cancellation and unresolved external outcome. All approval states reuse the D.6 approval system.</p></div>
+    </div>
+    <div class="state-grid">
+      <div class="state-card">
+        <div class="state-label">Awaiting approval · pending</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Renewal approval</strong><span class="badge warning">Waiting</span></div>
+        <dl class="kv"><dt>Pinned version</dt><dd class="numeric">v2</dd><dt>Approval</dt><dd class="mono">appr_2d90 · pending</dd><dt>Step</dt><dd>3 · crm.record.update</dd></dl>
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="button primary">Approve exact operation</button><button class="button">Reject</button></div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Rejected</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Renewal approval</strong><span class="badge danger">Rejected</span></div>
+        <dl class="kv"><dt>Decision by</dt><dd class="mono">usr_91ab</dd><dt>Reason</dt><dd>Stage change needs a new quote.</dd><dt>Operation</dt><dd>Not admitted · no mutation</dd></dl>
+        <div class="notice" style="margin-top:12px">The instance is closed as rejected. A new instance or new approval is required; the original history is immutable.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Expired / invalidated</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Lead follow-up</strong><span class="badge danger">Invalidated</span></div>
+        <dl class="kv"><dt>Cause</dt><dd>Resource version changed 7 → 8</dd><dt>Approval</dt><dd class="mono">appr_1c44 · unconsumed</dd><dt>Action</dt><dd>Fresh authorization and approval required</dd></dl>
+        <div class="notice danger" style="margin-top:12px">Fingerprint mismatch at admission. The old approval can never be reused.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Retrying · transient</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Opportunity handoff</strong><span class="badge warning">Retrying</span></div>
+        <dl class="kv"><dt>Attempt</dt><dd class="numeric">2 of configured limit</dd><dt>Backoff</dt><dd>Capped exponential with jitter · AD-15 value pending</dd><dt>Failure class</dt><dd>transient</dd></dl>
+        <div class="meta" style="margin-top:12px">Idempotency key stable across attempts. Queue state is not shown as workflow truth.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Cancel requested</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Stale deal cleanup</strong><span class="badge ink">Cancel requested</span></div>
+        <dl class="kv"><dt>Requested by</dt><dd class="mono">usr_3ad1</dd><dt>Boundary</dt><dd>Checked before the next external call</dd><dt>Completed effects</dt><dd>Recorded for compensation or follow-up</dd></dl>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Unresolved external outcome</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Partner sync</strong><span class="badge warning">Unresolved</span></div>
+        <dl class="kv"><dt>External key</dt><dd class="mono">ext_op_55e1</dd><dt>Last known</dt><dd>Request sent; acknowledgement not confirmed</dd><dt>Replay</dt><dd>Blocked until reconciliation</dd></dl>
+        <div class="notice warning" style="margin-top:12px">No exactly-once external effect is claimed. An authorised operator must reconcile before re-execution.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Completed</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Opportunity handoff</strong><span class="badge success">Completed</span></div>
+        <dl class="kv"><dt>Steps</dt><dd>2 of 2 recorded</dd><dt>Pinned version</dt><dd class="numeric">v1</dd><dt>History</dt><dd>Append-only · actor/input/output/outcome</dd></dl>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Failed · permanent → dead letter</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Renewal approval</strong><span class="badge danger">Dead letter</span></div>
+        <dl class="kv"><dt>Classification</dt><dd>permanent</dd><dt>Replay</dt><dd>Controlled, authorised, current permissions</dd><dt>Original history</dt><dd>Immutable</dd></dl>
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="button">Inspect failure</button><button class="button">Request replay</button></div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Loading · neutral skeleton</div>
+        <div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:80%"></div><div class="skeleton" style="width:60%"></div>
+        <div class="meta" style="margin-top:12px">Loading workflow execution… no partial unauthorized data is exposed.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Empty</div>
+        <h3>No executions</h3>
+        <p class="meta">This workflow has not run in the selected workspace. Start it manually if you have permission, or wait for its trigger.</p>
+        <button class="button" style="margin-top:8px">Start workflow</button>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Denied</div>
+        <h3>Access denied</h3>
+        <p class="meta">You do not have permission to view workflow executions in this workspace.</p>
+        <p class="meta">Reference <span class="mono">8f31c0…</span></p>
+      </div>
+      <div class="state-card">
+        <div class="state-label">Error</div>
+        <h3>Could not complete the request</h3>
+        <p class="meta">Execution history could not be loaded. Try again. No workflow state was changed.</p>
+        <p class="meta">Reference <span class="mono">b2907e…</span></p>
+        <button class="button" style="margin-top:8px">Try again</button>
+      </div>
+    </div>
+  </main>
+</div>
+
+</body></div></foreignObject></svg>

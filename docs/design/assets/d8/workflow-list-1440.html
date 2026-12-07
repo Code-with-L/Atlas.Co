@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>S-18 Workflow list — 1440px</title><link rel="stylesheet" href="mockup.css"><style>body{--page-width:1440px}</style></head><body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">A</span> ATLAS</div>
+    <div class="nav-label">Workspace</div>
+    <a class="nav-link" href="#">Context</a>
+    <a class="nav-link" href="#">CRM</a>
+    <a class="nav-link" href="#">Pipelines</a>
+    <a class="nav-link" href="#">Tasks &amp; Activities</a>
+    <a class="nav-link" href="#">Dashboard</a>
+    <a class="nav-link" href="#">Agents</a>
+    <a class="nav-link active" href="#">Workflows</a>
+    <div class="nav-label">Administration</div>
+    <a class="nav-link" href="#">Workspaces</a>
+    <a class="nav-link" href="#">Organisation &amp; access</a>
+    <a class="nav-link" href="#">Audit</a>
+  </aside>
+  <main class="main">
+    <div class="topbar"><span>Acme / Main workspace</span><span class="scope">Main workspace ▾</span></div>
+    <div class="page-header">
+      <div><h1>Workflows</h1><p class="sub">Versioned, durable business processes. Published versions are immutable; running instances keep their pinned version.</p></div>
+      <button class="button primary">New workflow</button>
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <input style="width:300px" placeholder="Search workflows" aria-label="Search workflows">
+        <select aria-label="Status filter"><option>All statuses</option><option>Published</option><option>Draft</option></select>
+        <select aria-label="Trigger filter"><option>All triggers</option><option>Record event</option><option>Schedule</option><option>Manual</option><option>Internal event</option></select>
+        <span class="meta" style="margin-left:auto">4 workflows</span>
+      </div>
+      <table>
+        <thead><tr><th>Workflow</th><th>Status</th><th>Version</th><th>Trigger</th><th>Actions</th><th>Last run</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Lead qualification follow-up</strong><div class="meta">Create a task and request approval before updating the record.</div></td>
+            <td><span class="badge success">Published · enabled</span></td>
+            <td class="numeric">v3</td>
+            <td>Record event · crm_record</td>
+            <td>3 steps · 1 approval wait</td>
+            <td><span class="badge warning">Awaiting approval</span><div class="meta numeric">08 Dec 2026, 09:41</div></td>
+          </tr>
+          <tr>
+            <td><strong>Opportunity handoff</strong><div class="meta">Assign an owner when a deal enters Negotiation.</div></td>
+            <td><span class="badge success">Published · enabled</span></td>
+            <td class="numeric">v1</td>
+            <td>Manual</td>
+            <td>2 steps</td>
+            <td><span class="badge ink">Completed</span><div class="meta numeric">07 Dec 2026, 16:20</div></td>
+          </tr>
+          <tr>
+            <td><strong>Renewal approval</strong><div class="meta">Approval before changing contract stage.</div></td>
+            <td><span class="badge success">Published · enabled</span></td>
+            <td class="numeric">v2</td>
+            <td>Internal event</td>
+            <td>4 steps · 1 approval wait</td>
+            <td><span class="badge danger">Failed · permanent</span><div class="meta numeric">05 Dec 2026, 11:03</div></td>
+          </tr>
+          <tr>
+            <td><strong>Stale deal cleanup</strong><div class="meta">Scheduled review of opportunities without activity.</div></td>
+            <td><span class="badge ink">Draft</span></td>
+            <td class="numeric">—</td>
+            <td>Schedule · daily</td>
+            <td>2 steps</td>
+            <td class="meta">No executions yet</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Recent executions</h2>
+      <p class="meta">Across permitted workflows in this workspace. Transport queue state is not shown.</p>
+      <table>
+        <thead><tr><th>Execution</th><th>Workflow · version</th><th>Status</th><th>Started</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">wf_ex_9f2a…</td><td>Lead qualification follow-up · <span class="numeric">v3</span></td><td><span class="badge warning">Awaiting approval</span></td><td class="numeric">08 Dec 2026, 09:41</td></tr>
+          <tr><td class="mono">wf_ex_7c11…</td><td>Opportunity handoff · <span class="numeric">v1</span></td><td><span class="badge ink">Completed</span></td><td class="numeric">07 Dec 2026, 16:20</td></tr>
+          <tr><td class="mono">wf_ex_4b08…</td><td>Renewal approval · <span class="numeric">v2</span></td><td><span class="badge danger">Failed · permanent</span></td><td class="numeric">05 Dec 2026, 11:03</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+</div>
+</body></html>

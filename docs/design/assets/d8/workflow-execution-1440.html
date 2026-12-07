@@ -1,0 +1,85 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>S-19 Workflow execution detail — 1440px</title><link rel="stylesheet" href="mockup.css"><style>body{--page-width:1440px}</style></head><body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">A</span> ATLAS</div>
+    <div class="nav-label">Workspace</div>
+    <a class="nav-link" href="#">Context</a><a class="nav-link" href="#">CRM</a><a class="nav-link" href="#">Pipelines</a>
+    <a class="nav-link" href="#">Tasks &amp; Activities</a><a class="nav-link" href="#">Dashboard</a><a class="nav-link" href="#">Agents</a>
+    <a class="nav-link active" href="#">Workflows</a>
+  </aside>
+  <main class="main">
+    <div class="topbar"><span>Acme / Main workspace / Workflows / Lead qualification follow-up</span><span class="scope">Main workspace ▾</span></div>
+    <div class="page-header">
+      <div>
+        <h1>Lead qualification follow-up</h1>
+        <p class="sub">Pinned definition version <span class="numeric">v3</span> · started by record event on CRM record <span class="mono">cr_rec_8f21</span></p>
+        <div class="meta" style="margin-top:6px">Correlation <span class="mono">4f1c9d7e-2b6a-4a10-9c31-7f0e2b5a6d44</span></div>
+      </div>
+      <div style="display:flex;gap:10px"><button class="button">View audit evidence</button><button class="button danger">Cancel workflow</button></div>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="card">
+          <div class="card-head"><h2>Execution state</h2><span class="badge warning">Awaiting approval</span></div>
+          <div class="kv">
+            <dt>Instance</dt><dd class="mono">wf_ex_9f2a41</dd>
+            <dt>Definition · pinned version</dt><dd>Lead qualification follow-up · <span class="numeric">v3</span></dd>
+            <dt>Trigger</dt><dd>Record event · crm_record <span class="mono">cr_rec_8f21</span> · deduplicated</dd>
+            <dt>Requested by</dt><dd class="mono">usr_3ad1 · Owner</dd>
+            <dt>Worker principal</dt><dd class="mono">atlas-workflow-worker · scoped decision only</dd>
+            <dt>Started</dt><dd class="numeric">08 Dec 2026, 09:41:07 UTC</dd>
+            <dt>Current step</dt><dd>3 of 4 — approval wait</dd>
+            <dt>Next authority check</dt><dd>After approval, before the consequential update</dd>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Step timeline</h2>
+          <div class="timeline">
+            <div class="event done"><div class="event-title"><strong>Instance created from pinned v3</strong><span class="meta numeric">09:41:07</span></div><div class="meta">Trigger validated · tenant and workspace resolved from server context · one instance for the event key.</div></div>
+            <div class="event done"><div class="event-title"><strong>Step 1 · Lookup CRM record</strong><span class="badge ink">Completed</span></div><div class="meta">Input <span class="mono">{ recordId: "cr_rec_8f21" }</span> → Output <span class="mono">{ id, name, type, version: "7" }</span>. Permission crm.read revalidated.</div></div>
+            <div class="event done"><div class="event-title"><strong>Step 2 · Create follow-up task</strong><span class="badge ink">Completed</span></div><div class="meta">Output <span class="mono">{ id: "wm_task_71c0", title: "Qualify lead" }</span>. Permission work.create revalidated. Idempotency key stable.</div></div>
+            <div class="event active"><div class="event-title"><strong>Step 3 · Approval to update record</strong><span class="badge warning">Waiting · since 09:41:12</span></div><div class="meta">D.6 approval <span class="mono">appr_2d90</span> · one-time token unconsumed · exact operation bound. Instance quiesced; no mutation performed.</div></div>
+            <div class="event"><div class="event-title"><strong>Step 4 · Append completion history</strong><span class="meta">Not started</span></div><div class="meta">Runs only after the approved operation completes and permissions are rechecked.</div></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Navigation</h2>
+          <p class="meta"><a href="#">Related CRM record</a> · <a href="#">Task wm_task_71c0</a> · <a href="#">Immutable audit evidence</a> · <a href="#">Workflow definition v3</a></p>
+        </div>
+      </div>
+      <aside>
+        <div class="card">
+          <h2>Approval request</h2>
+          <div class="kv">
+            <dt>Status</dt><dd><span class="badge warning">Pending</span></dd>
+            <dt>Approver</dt><dd>Authorised approver · approval.decide</dd>
+            <dt>Workflow identity</dt><dd class="mono">wf_def_118 · v3</dd>
+            <dt>Step</dt><dd>3 · crm.record.update</dd>
+            <dt>Authorization ref</dt><dd class="mono">decision:8c10…</dd>
+            <dt>Expires</dt><dd class="numeric">D.6 server-owned expiry</dd>
+          </div>
+          <h3 style="margin-top:16px">Exact proposed operation</h3>
+          <pre class="operation">{
+  "operationType": "crm.update",
+  "parameters": {
+    "recordId": "cr_rec_8f21",
+    "patch": { "stage": "Negotiation" },
+    "workflowId": "wf_def_118",
+    "workflowVersion": "3",
+    "stepKey": "step-3"
+  },
+  "resourceType": "crm_record",
+  "resourceId": "cr_rec_8f21",
+  "resourceVersion": "7",
+  "tenantId": "org_4a92",
+  "workspaceId": "ws_1c07"
+}</pre>
+          <div class="meta" style="margin-bottom:12px">Fingerprint <span class="mono">9b04e1…c73a</span> · recomputed at admission; any material change invalidates this approval.</div>
+          <div style="display:flex;gap:10px"><button class="button primary">Approve exact operation</button><button class="button">Reject</button></div>
+        </div>
+        <div class="notice warning">Approval authority is evaluated under current permissions. No generic confirmation dialog is used.</div>
+      </aside>
+    </div>
+  </main>
+</div>
+</body></html>

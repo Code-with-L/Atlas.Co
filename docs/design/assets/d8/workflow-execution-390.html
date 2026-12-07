@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=390"><title>S-19 Workflow execution detail — 390px</title><link rel="stylesheet" href="mockup.css"><style>
+html,body{--page-width:390px;width:390px;min-height:844px}
+/* This page is the fixed 390px mockup, so the mobile layout applies unconditionally. */
+.shell{display:block}
+.sidebar{display:none}
+.mobile-header{display:flex;align-items:center;justify-content:space-between;background:var(--surface);border-bottom:1px solid var(--border);padding:14px 16px}
+.main{padding:18px 16px 40px}
+.two-col{grid-template-columns:1fr}
+.page-header{flex-direction:column}
+.toolbar{flex-wrap:wrap}
+table,thead,tbody,tr,th,td{display:block}
+thead{display:none}
+td{border-bottom:1px solid var(--divider);padding:8px 0}
+td::before{content:attr(data-label);display:block;font-size:12px;color:var(--text-2a);font-weight:600}
+.kv{grid-template-columns:1fr;gap:2px}
+.kv dd{margin-bottom:8px}
+</style></head><body>
+<header class="mobile-header"><div class="brand" style="margin:0"><span class="brand-mark">A</span> ATLAS</div><button class="button">Navigation</button></header>
+<main class="main">
+  <div class="page-header">
+    <div>
+      <h1 style="font-size:24px">Lead qualification follow-up</h1>
+      <p class="sub">Pinned <span class="numeric">v3</span> · record event</p>
+      <div class="meta" style="margin-top:6px">Correlation <span class="mono">4f1c9d7e…</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2 style="margin:0">Execution state</h2><span class="badge warning">Awaiting approval</span></div>
+    <dl class="kv">
+      <dt>Instance</dt><dd class="mono">wf_ex_9f2a41</dd>
+      <dt>Definition · pinned</dt><dd>Lead qualification follow-up · <span class="numeric">v3</span></dd>
+      <dt>Requested by</dt><dd class="mono">usr_3ad1 · Owner</dd>
+      <dt>Worker principal</dt><dd class="mono">atlas-workflow-worker</dd>
+      <dt>Started</dt><dd class="numeric">08 Dec 2026, 09:41:07 UTC</dd>
+      <dt>Current step</dt><dd>3 of 4 — approval wait</dd>
+    </dl>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button class="button">View audit evidence</button>
+      <button class="button danger">Cancel workflow</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Approval request</h2>
+    <dl class="kv">
+      <dt>Status</dt><dd><span class="badge warning">Pending</span></dd>
+      <dt>Step</dt><dd>3 · crm.record.update</dd>
+      <dt>Authorization ref</dt><dd class="mono">decision:8c10…</dd>
+      <dt>Expires</dt><dd class="numeric">D.6 server-owned expiry</dd>
+    </dl>
+    <h3 style="margin-top:14px">Exact proposed operation</h3>
+    <pre class="operation">{
+  "operationType": "crm.update",
+  "parameters": {
+    "recordId": "cr_rec_8f21",
+    "patch": { "stage": "Negotiation" },
+    "workflowId": "wf_def_118",
+    "workflowVersion": "3",
+    "stepKey": "step-3"
+  },
+  "resourceId": "cr_rec_8f21",
+  "resourceVersion": "7",
+  "tenantId": "org_4a92",
+  "workspaceId": "ws_1c07"
+}</pre>
+    <div class="meta" style="margin-bottom:12px">Fingerprint <span class="mono">9b04e1…c73a</span> · rechecked at admission.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="button primary">Approve exact operation</button><button class="button">Reject</button></div>
+  </div>
+  <div class="card">
+    <h2>Step timeline</h2>
+    <div class="timeline">
+      <div class="event done"><div class="event-title"><strong>Instance created</strong><span class="meta numeric">09:41:07</span></div><div class="meta">Pinned v3 · tenant resolved server-side.</div></div>
+      <div class="event done"><div class="event-title"><strong>1 · Lookup CRM record</strong><span class="badge ink">Done</span></div><div class="meta">Permission revalidated · output recorded.</div></div>
+      <div class="event done"><div class="event-title"><strong>2 · Create follow-up task</strong><span class="badge ink">Done</span></div><div class="meta">Stable idempotency key.</div></div>
+      <div class="event active"><div class="event-title"><strong>3 · Approval to update</strong><span class="badge warning">Waiting</span></div><div class="meta">Instance quiesced · no mutation performed.</div></div>
+      <div class="event"><div class="event-title"><strong>4 · Append history</strong><span class="meta">Not started</span></div><div class="meta">Runs after approval and fresh authorization.</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Navigation</h2>
+    <p class="meta"><a href="#">Related CRM record</a> · <a href="#">Task wm_task_71c0</a> · <a href="#">Audit evidence</a></p>
+  </div>
+</main>
+</body></html>

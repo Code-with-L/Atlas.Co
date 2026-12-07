@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="962" viewBox="0 0 1440 962"><title>S-18 Workflow list — 1440px</title><foreignObject width="1440" height="962"><div xmlns="http://www.w3.org/1999/xhtml" style="width:1440px;min-height:962px;"><style>:root { --workspace: #F6F7F0; --surface: #FFFFFF; --surface-2: #F5F5F5; --ink: #1F1F1F; --text: #202020; --text-2: #777777; --text-2a: #6B6B6B; --border: #E5E5E5; --divider: #EEEEEE; --success: #2F7A4F; --success-surface: #E8F3EC; --warning: #8A5A00; --warning-surface: #FBF3E5; --danger: #A4262C; --danger-surface: #FBECEC; --hover: #333333; --font: 'Geist Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0px; padding: 0px; background: var(--workspace); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 20px; }
+body { width: var(--page-width, 1440px); min-height: 900px; }
+.shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+.sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 24px 16px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; margin-bottom: 32px; }
+.brand-mark { display: inline-flex; width: 28px; height: 28px; background: var(--ink); color: rgb(255, 255, 255); align-items: center; justify-content: center; border-radius: 4px; font-size: 13px; }
+.nav-label { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-2a); text-transform: uppercase; letter-spacing: 0.06em; margin: 20px 0px 8px; }
+.nav-link { display: block; padding: 8px 10px; border-radius: 4px; color: var(--text); text-decoration: none; margin-bottom: 2px; }
+.nav-link.active { background: var(--surface-2); border-left: 3px solid var(--ink); font-weight: 600; }
+.main { padding: 28px 36px 48px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; color: var(--text-2a); font-size: 13px; margin-bottom: 20px; }
+.scope { border: 1px solid var(--border); background: var(--surface); border-radius: 4px; padding: 6px 10px; }
+.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 24px; }
+h1 { font-size: 24px; line-height: 32px; font-weight: 600; margin: 0px 0px 4px; }
+h2 { font-size: 18px; line-height: 24px; font-weight: 600; margin: 0px 0px 12px; }
+h3 { font-size: 16px; line-height: 22px; font-weight: 600; margin: 0px 0px 8px; }
+p.sub { color: var(--text-2a); margin: 0px; max-width: 720px; }
+.meta { font-size: 12px; line-height: 16px; color: var(--text-2a); }
+.mono, .numeric { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px; padding: 8px 14px; font-size: 14px; font-weight: 500; cursor: pointer; }
+.button.primary { background: var(--ink); border-color: var(--ink); color: rgb(255, 255, 255); }
+.button.danger { color: var(--danger); border-color: var(--danger); }
+.button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; margin-bottom: 20px; }
+.card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+input, select { border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; font: inherit; color: var(--text); background: var(--surface); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-2a); padding: 10px 12px; border-bottom: 1px solid var(--border); }
+td { padding: 14px 12px; border-bottom: 1px solid var(--divider); vertical-align: top; }
+tr:last-child td { border-bottom-width: medium; border-bottom-style: none; border-bottom-color: currentcolor; }
+.badge { display: inline-flex; align-items: center; border-radius: 4px; padding: 2px 8px; font-size: 12px; line-height: 16px; font-weight: 600; border: 1px solid transparent; }
+.badge.ink { background: var(--surface-2); color: var(--ink); border-color: var(--border); }
+.badge.success { background: var(--success-surface); color: var(--success); }
+.badge.warning { background: var(--warning-surface); color: var(--warning); }
+.badge.danger { background: var(--danger-surface); color: var(--danger); }
+.two-col { display: grid; grid-template-columns: minmax(0px, 1.6fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+.field { margin-bottom: 16px; }
+.field label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.field input, .field select, .field textarea { width: 100%; }
+.field .help { color: var(--text-2a); font-size: 12px; margin-top: 4px; }
+.step-row { display: grid; grid-template-columns: 32px 1fr auto; gap: 12px; padding: 14px 0px; border-top: 1px solid var(--divider); align-items: start; }
+.step-num { width: 24px; height: 24px; border: 1px solid var(--border); border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }
+.step-row .action { color: var(--text-2a); font-size: 13px; }
+.validation { border-top-color: ; border-top-style: ; border-top-width: ; border-right-color: ; border-right-style: ; border-right-width: ; border-bottom-color: ; border-bottom-style: ; border-bottom-width: ; border-image-source: ; border-image-slice: ; border-image-width: ; border-image-outset: ; border-image-repeat: ; border-left: 3px solid var(--danger); background: var(--danger-surface); border-radius: 4px; padding: 12px; color: var(--danger); font-size: 13px; }
+.timeline { position: relative; padding-left: 20px; }
+.timeline::before { content: ""; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 1px; background: var(--border); }
+.event { position: relative; padding: 0px 0px 20px 16px; }
+.event::before { content: ""; position: absolute; left: -19px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); }
+.event.done::before { background: var(--success); border-color: var(--success); }
+.event.active::before { background: var(--ink); border-color: var(--ink); }
+.event.failed::before { background: var(--danger); border-color: var(--danger); }
+.event.warning::before { background: var(--warning); border-color: var(--warning); }
+.event-title { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.kv { display: grid; grid-template-columns: 160px 1fr; gap: 8px 12px; font-size: 13px; }
+.kv dt { color: var(--text-2a); }
+.kv dd { margin: 0px; }
+.notice { border: 1px solid var(--border); border-radius: 4px; padding: 12px 14px; background: var(--surface-2); font-size: 13px; }
+.notice.success { background: var(--success-surface); border-color: var(--success); color: var(--success); }
+.notice.warning { background: var(--warning-surface); border-color: var(--warning); color: var(--warning); }
+.notice.danger { background: var(--danger-surface); border-color: var(--danger); color: var(--danger); }
+pre.operation { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 12px; font-size: 12px; line-height: 18px; overflow: hidden; white-space: pre-wrap; word-break: break-word; margin: 0px 0px 14px; }
+.skeleton { background: var(--surface-2); border-radius: 4px; height: 14px; margin: 8px 0px; }
+a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.mobile-header { display: none; }
+@media (max-width: 700px) {
+  .shell { display: block; }
+  .sidebar { display: none; }
+  .mobile-header { display: flex; align-items: center; justify-content: space-between; background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 16px; }
+  .main { padding: 18px 16px 40px; }
+  .two-col { grid-template-columns: 1fr; }
+  .page-header { flex-direction: column; }
+  .toolbar { flex-wrap: wrap; }
+  table, thead, tbody, tr, th, td { display: block; }
+  thead { display: none; }
+  td { border-bottom: 1px solid var(--divider); padding: 8px 0px; }
+  td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--text-2a); font-weight: 600; }
+  .kv { grid-template-columns: 1fr; gap: 2px; }
+  .kv dd { margin-bottom: 8px; }
+}
+body { --page-width: 1440px; }</style><body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">A</span> ATLAS</div>
+    <div class="nav-label">Workspace</div>
+    <a class="nav-link" href="#">Context</a>
+    <a class="nav-link" href="#">CRM</a>
+    <a class="nav-link" href="#">Pipelines</a>
+    <a class="nav-link" href="#">Tasks &amp; Activities</a>
+    <a class="nav-link" href="#">Dashboard</a>
+    <a class="nav-link" href="#">Agents</a>
+    <a class="nav-link active" href="#">Workflows</a>
+    <div class="nav-label">Administration</div>
+    <a class="nav-link" href="#">Workspaces</a>
+    <a class="nav-link" href="#">Organisation &amp; access</a>
+    <a class="nav-link" href="#">Audit</a>
+  </aside>
+  <main class="main">
+    <div class="topbar"><span>Acme / Main workspace</span><span class="scope">Main workspace ▾</span></div>
+    <div class="page-header">
+      <div><h1>Workflows</h1><p class="sub">Versioned, durable business processes. Published versions are immutable; running instances keep their pinned version.</p></div>
+      <button class="button primary">New workflow</button>
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <input style="width:300px" placeholder="Search workflows" aria-label="Search workflows" />
+        <select aria-label="Status filter"><option>All statuses</option><option>Published</option><option>Draft</option></select>
+        <select aria-label="Trigger filter"><option>All triggers</option><option>Record event</option><option>Schedule</option><option>Manual</option><option>Internal event</option></select>
+        <span class="meta" style="margin-left:auto">4 workflows</span>
+      </div>
+      <table>
+        <thead><tr><th>Workflow</th><th>Status</th><th>Version</th><th>Trigger</th><th>Actions</th><th>Last run</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Lead qualification follow-up</strong><div class="meta">Create a task and request approval before updating the record.</div></td>
+            <td><span class="badge success">Published · enabled</span></td>
+            <td class="numeric">v3</td>
+            <td>Record event · crm_record</td>
+            <td>3 steps · 1 approval wait</td>
+            <td><span class="badge warning">Awaiting approval</span><div class="meta numeric">08 Dec 2026, 09:41</div></td>
+          </tr>
+          <tr>
+            <td><strong>Opportunity handoff</strong><div class="meta">Assign an owner when a deal enters Negotiation.</div></td>
+            <td><span class="badge success">Published · enabled</span></td>
+            <td class="numeric">v1</td>
+            <td>Manual</td>
+            <td>2 steps</td>
+            <td><span class="badge ink">Completed</span><div class="meta numeric">07 Dec 2026, 16:20</div></td>
+          </tr>
+          <tr>
+            <td><strong>Renewal approval</strong><div class="meta">Approval before changing contract stage.</div></td>
+            <td><span class="badge success">Published · enabled</span></td>
+            <td class="numeric">v2</td>
+            <td>Internal event</td>
+            <td>4 steps · 1 approval wait</td>
+            <td><span class="badge danger">Failed · permanent</span><div class="meta numeric">05 Dec 2026, 11:03</div></td>
+          </tr>
+          <tr>
+            <td><strong>Stale deal cleanup</strong><div class="meta">Scheduled review of opportunities without activity.</div></td>
+            <td><span class="badge ink">Draft</span></td>
+            <td class="numeric">—</td>
+            <td>Schedule · daily</td>
+            <td>2 steps</td>
+            <td class="meta">No executions yet</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Recent executions</h2>
+      <p class="meta">Across permitted workflows in this workspace. Transport queue state is not shown.</p>
+      <table>
+        <thead><tr><th>Execution</th><th>Workflow · version</th><th>Status</th><th>Started</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">wf_ex_9f2a…</td><td>Lead qualification follow-up · <span class="numeric">v3</span></td><td><span class="badge warning">Awaiting approval</span></td><td class="numeric">08 Dec 2026, 09:41</td></tr>
+          <tr><td class="mono">wf_ex_7c11…</td><td>Opportunity handoff · <span class="numeric">v1</span></td><td><span class="badge ink">Completed</span></td><td class="numeric">07 Dec 2026, 16:20</td></tr>
+          <tr><td class="mono">wf_ex_4b08…</td><td>Renewal approval · <span class="numeric">v2</span></td><td><span class="badge danger">Failed · permanent</span></td><td class="numeric">05 Dec 2026, 11:03</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+</div>
+
+</body></div></foreignObject></svg>
