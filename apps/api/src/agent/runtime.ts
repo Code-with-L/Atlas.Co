@@ -9,12 +9,14 @@ import type { WorkService } from '../work/service.js';
 import { ContextAssembler } from './context.js';
 import {
   appendTrace,
+  consumeBudget,
   getRun,
   nextTraceSequence,
   updateRun,
   type AgentRow,
   type AgentRunRow,
   type AgentVersionRow,
+  type BudgetCounter,
   type RunStatus,
   type Scope,
 } from './repository.js';
@@ -103,21 +105,41 @@ export class AgentRuntime {
     });
   }
 
+  /**
+   * Limits come from the pinned version; counters come from the durable run.
+   * Counters are never reconstructed from in-memory state, so approval waits
+   * and resumes cannot reset them.
+   */
   private budget(frame: RuntimeFrame): BudgetState {
-    const raw = frame.run.budget ?? {};
+    const limits = frame.run.budget ?? {};
+    const consumed = frame.run.budget_consumed ?? {};
     return {
-      maxSteps: numberOr(raw.maxSteps, 6),
-      maxToolCalls: numberOr(raw.maxToolCalls, 6),
-      maxProviderCalls: numberOr(raw.maxProviderCalls, 2),
-      steps: 0,
-      toolCalls: 0,
-      providerCalls: 0,
+      maxSteps: numberOr(limits.maxSteps, 6),
+      maxToolCalls: numberOr(limits.maxToolCalls, 6),
+      maxProviderCalls: numberOr(limits.maxProviderCalls, 2),
+      steps: numberOr(consumed.steps, 0),
+      toolCalls: numberOr(consumed.toolCalls, 0),
+      providerCalls: numberOr(consumed.providerCalls, 0),
     };
+  }
+
+  /** Reserve one unit atomically in PostgreSQL; false means the run cannot spend more. */
+  private async consume(frame: RuntimeFrame, counter: BudgetCounter): Promise<boolean> {
+    const updated = await consumeBudget(frame.client, frame.scope, frame.run.id, counter);
+    if (!updated) return false;
+    frame.run = updated;
+    return true;
   }
 
   private async halted(frame: RuntimeFrame): Promise<boolean> {
     const current = await getRun(frame.client, frame.scope, frame.run.id);
-    return !current || current.status === 'halted';
+    if (!current) return true;
+    return (
+      current.status === 'halted' ||
+      current.status === 'completed' ||
+      current.status === 'failed' ||
+      current.status === 'unresolved'
+    );
   }
 
   private async persist(frame: RuntimeFrame, outcome: RuntimeOutcome): Promise<RuntimeOutcome> {
@@ -145,7 +167,6 @@ export class AgentRuntime {
   }
 
   async execute(frame: RuntimeFrame, request: RunRequest): Promise<RuntimeOutcome> {
-    const budget = this.budget(frame);
     await updateRun(frame.client, frame.scope, frame.run.id, { status: 'running' });
 
     const context = await this.contextAssembler.assemble(
@@ -178,10 +199,9 @@ export class AgentRuntime {
       }
       if (await this.halted(frame))
         return this.persist(frame, halt('Kill switch activated before provider call.'));
-      if (budget.providerCalls >= budget.maxProviderCalls) {
+      if (!(await this.consume(frame, 'providerCalls'))) {
         return this.persist(frame, halt('Provider call budget exhausted.'));
       }
-      budget.providerCalls++;
       const availableTools = frame.identity.version.tool_keys
         .map((key) => getTool(key))
         .filter((tool): tool is ToolDeclaration => Boolean(tool))
@@ -192,7 +212,7 @@ export class AgentRuntime {
           input: request.input,
           context,
           availableTools,
-          step: budget.steps,
+          step: this.budget(frame).steps,
         });
         await this.trace(frame, 'provider.invoked', {
           adapterId: result.adapter.id,
@@ -230,7 +250,7 @@ export class AgentRuntime {
       tool: proposal.key,
       parameters: proposal.parameters,
     });
-    return this.runProposal(frame, proposal, request, budget);
+    return this.runProposal(frame, proposal);
   }
 
   async resume(frame: RuntimeFrame, request: RunRequest): Promise<RuntimeOutcome> {
@@ -238,20 +258,23 @@ export class AgentRuntime {
       return this.persist(frame, halt('Kill switch activated before resume.'));
     if (!request.tool)
       return this.persist(frame, fail('invalid_resume', 'A tool proposal is required to resume.'));
-    return this.runProposal(frame, request.tool, request, this.budget(frame));
+    return this.runProposal(frame, request.tool);
   }
 
   private async runProposal(
     frame: RuntimeFrame,
     proposal: { key: string; parameters: Record<string, unknown> },
-    request: RunRequest,
-    budget: BudgetState,
   ): Promise<RuntimeOutcome> {
     if (await this.halted(frame))
       return this.persist(frame, halt('Kill switch activated before tool authorization.'));
-    budget.steps++;
-    if (budget.steps > budget.maxSteps) return this.persist(frame, halt('Step budget exhausted.'));
-    if (budget.toolCalls >= budget.maxToolCalls) {
+    if (!(await this.consume(frame, 'steps'))) {
+      return this.persist(frame, halt('Step budget exhausted.'));
+    }
+    // Accounting policy: rejected and unauthorized proposals are not successful
+    // tool calls. Check the limit before authorization, but only reserve a
+    // tool call after TrustGateway has authorized the operation.
+    const available = this.budget(frame);
+    if (available.toolCalls >= available.maxToolCalls) {
       return this.persist(frame, halt('Tool call budget exhausted.'));
     }
 
@@ -293,7 +316,9 @@ export class AgentRuntime {
         fail('tool_denied', 'The agent principal is not authorized for this operation.'),
       );
     }
-    budget.toolCalls++;
+    if (!(await this.consume(frame, 'toolCalls'))) {
+      return this.persist(frame, halt('Tool call budget exhausted.'));
+    }
     await this.trace(frame, 'tool.authorized', { tool: tool.key, action: tool.requiredAction });
 
     const operation = await this.operationFor(frame, tool, parameters);
@@ -512,6 +537,17 @@ export class AgentRuntime {
   }
 
   async resumeAfterApproval(frame: RuntimeFrame, approvalId: string): Promise<RuntimeOutcome> {
+    if (await this.halted(frame)) {
+      return this.persist(frame, halt('Kill switch activated before resume.'));
+    }
+    const current = await getRun(frame.client, frame.scope, frame.run.id);
+    if (!current || current.status !== 'awaiting_approval') {
+      return this.persist(frame, fail('run_not_resumable', 'The run is not awaiting approval.'));
+    }
+    // Resume reuses the run's persisted counters instead of creating a new budget.
+    if (!(await this.consume(frame, 'steps'))) {
+      return this.persist(frame, halt('Step budget exhausted.'));
+    }
     const approval = await this.deps.durable.getApproval(this.d6(frame), approvalId);
     if (approval.status !== 'approved') {
       return this.persist(frame, fail('approval_not_approved', 'The approval is not active.'));
@@ -523,6 +559,26 @@ export class AgentRuntime {
         frame,
         fail('approval_tool_mismatch', 'The approval tool is not registered for this agent.'),
       );
+    }
+    // Authorization is revalidated at execution time. A denied tool is not a
+    // successful tool call and does not spend the tool-call budget.
+    try {
+      await this.deps.gateway.authorize(
+        frame.identity.principal,
+        frame.scope,
+        tool.requiredAction,
+        `agent_tool:${tool.key}`,
+        frame.correlationId,
+      );
+    } catch {
+      await this.trace(frame, 'tool.denied', { tool: tool.key, action: tool.requiredAction });
+      return this.persist(
+        frame,
+        fail('tool_denied', 'The agent principal is not authorized for this operation.'),
+      );
+    }
+    if (!(await this.consume(frame, 'toolCalls'))) {
+      return this.persist(frame, halt('Tool call budget exhausted.'));
     }
     const params = { ...(operation.parameters as Record<string, unknown>) };
     delete params.agentId;

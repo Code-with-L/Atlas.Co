@@ -50,6 +50,7 @@ export interface AgentRunRow {
   outcome: Record<string, unknown> | null;
   halt_reason: string | null;
   budget: Record<string, unknown>;
+  budget_consumed: Record<string, number>;
   created_at: Date;
   updated_at: Date;
   completed_at: Date | null;
@@ -253,6 +254,56 @@ export async function insertRun(
   const row = result.rows[0];
   if (!row) throw new Error('Agent run insert returned no row.');
   return row;
+}
+
+export type BudgetCounter = 'steps' | 'toolCalls' | 'providerCalls';
+
+const BUDGET_LIMIT_KEYS: Readonly<Record<BudgetCounter, string>> = {
+  steps: 'maxSteps',
+  toolCalls: 'maxToolCalls',
+  providerCalls: 'maxProviderCalls',
+};
+const BUDGET_DEFAULT_LIMITS: Readonly<Record<BudgetCounter, number>> = {
+  steps: 6,
+  toolCalls: 6,
+  providerCalls: 2,
+};
+
+/**
+ * Atomic persistent budget reservation. The limit check and increment happen
+ * in one UPDATE on the locked run row, so concurrent resumes cannot overspend.
+ * Terminal or halted runs cannot consume further budget. Only authorized tool
+ * calls are counted by the runtime; rejected proposals never reach this call.
+ */
+export async function consumeBudget(
+  client: Queryable,
+  scope: Scope,
+  id: string,
+  counter: BudgetCounter,
+): Promise<AgentRunRow | null> {
+  const result = await client.query<AgentRunRow>(
+    `UPDATE ai_agent_run
+     SET budget_consumed = jsonb_set(
+           budget_consumed,
+           ARRAY[$4::text],
+           to_jsonb(COALESCE((budget_consumed ->> $4)::int, 0) + 1)
+         ),
+         updated_at = now()
+     WHERE organization_id = $1 AND workspace_id = $2 AND id = $3
+       AND status IN ('queued','running','awaiting_approval')
+       AND COALESCE((budget_consumed ->> $4)::int, 0)
+         < COALESCE((budget ->> $5)::int, $6)
+     RETURNING *`,
+    [
+      scope.organizationId,
+      scope.workspaceId,
+      id,
+      counter,
+      BUDGET_LIMIT_KEYS[counter],
+      BUDGET_DEFAULT_LIMITS[counter],
+    ],
+  );
+  return result.rows[0] ?? null;
 }
 
 export async function getRun(

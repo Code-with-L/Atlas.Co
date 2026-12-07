@@ -180,6 +180,7 @@ export interface AgentRun {
     'queued' | 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'halted' | 'unresolved';
   outcome: Record<string, unknown> | null;
   halt_reason: string | null;
+  budget_consumed: { steps: number; toolCalls: number; providerCalls: number };
   created_at: string;
 }
 
