@@ -815,7 +815,7 @@ test('D.8 workflow platform: versions, triggers, approvals, retry, replay, recov
       client.query<{ fingerprint_input: Record<string, unknown> }>(
         `SELECT e.fingerprint_input FROM wf_execution e
          JOIN workflow_step_run s ON s.d6_execution_id = e.id
-         WHERE s.instance_id = $1`,
+         WHERE s.instance_id = $1 AND s.step_key = 'approve'`,
         [instanceOneId],
       ),
   );
