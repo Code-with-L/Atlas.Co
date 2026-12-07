@@ -32,19 +32,23 @@ D.6 remains the sole owner of approvals, execution state and idempotency. Approv
 
 `ai_agent_trace` is append-only and records context references, provider adapter/path/usage, tool proposals, authorizations and denials, approval requests and consumption, execution results, failures and halts — with sensitive keys redacted. Immutable `audit_event` records registry mutations, run start/resume/halt and outcomes separately. Budgets (`maxSteps`, `maxToolCalls`, `maxProviderCalls`) are server-owned infrastructure defaults configurable per version; exhaustion halts with a persisted reason. The kill-switch endpoint halts a run and prevents resume or further tool calls. Numeric values remain unresolved product decisions (AD-15) and are not presented as approved promises.
 
+### Cumulative budget accounting
+
+`ai_agent_run.budget` keeps configured limits pinned from the immutable version; forward-only migration `20261210000000_agent_budget_consumption.mjs` adds `budget_consumed` with cumulative `steps`, `toolCalls` and `providerCalls`. Counters live on the durable run, so approval waits and resumes never reset them. `consumeBudget()` checks the limit and increments the counter in one PostgreSQL UPDATE restricted to active run statuses; concurrent or repeated resumes therefore cannot overspend, and halted/terminal runs cannot spend further budget. A rejected, malformed or unauthorized tool proposal is not a successful tool call and does not spend the tool-call budget; steps are reserved before proposal handling and provider calls before provider invocation. Limits are enforced before every provider call, tool call and execution step, including the post-approval resume path.
+
 ## 7. Security and adversarial coverage
 
-Hosted integration evidence covers authorized CRUD, enable/disable, immutable versions, version pinning, distinct agent principal, cross-tenant and unauthorized denial, permission-filtered CRM context, unregistered-tool proposals from untrusted prompts, exact-approval display and one-time consumption, replay rejection, changed-operation rejection, explicit-deny revocation at execution time, budget exhaustion, kill switch, terminal run protection and trace completeness/redaction. D.1–D.6 tests remain green.
+Hosted integration evidence covers authorized CRUD, enable/disable, immutable versions, version pinning, distinct agent principal, cross-tenant and unauthorized denial, permission-filtered CRM context, unregistered-tool proposals from untrusted prompts, exact-approval display and one-time consumption, replay rejection, changed-operation rejection, explicit-deny revocation at execution time, budget exhaustion, kill switch, terminal run protection and trace completeness/redaction. Cumulative-budget evidence additionally proves persistence after initial execution, unchanged consumption across approval waits, monotonic counters across resumes, step/tool/provider limits after resume, concurrent resume attempts that cannot overspend, no tool-call charge for rejected proposals, and an unchanged kill-switch barrier. D.1–D.6 tests remain green.
 
 ## 8. Test totals
 
 - `npm run check`: **PASS** — typecheck, lint, format, API unit tests **47 passed**, web unit tests **38 passed**, both production builds.
-- Hosted PostgreSQL: **17 tests, 17 passed, 0 failed, 0 skipped**. Migration `20261209000000_agent_platform` applied. CI container stopped and removed. No local PostgreSQL or Docker was started.
+- Hosted PostgreSQL: **18 tests, 18 passed, 0 failed, 0 skipped**. Migrations `20261209000000_agent_platform` and `20261210000000_agent_budget_consumption` applied. CI container stopped and removed. No local PostgreSQL or Docker was started.
 
 ## 9. Hosted workflow and commit
 
-Workflow: https://github.com/Code-with-L/Atlas.Co/actions/runs/47637488894  
-Final commit at verification: `b3aee260204d38d5c652ee1c607f397a659aa444ae933ef33d5dd81b63cbda13`
+Workflow: https://github.com/Code-with-L/Atlas.Co/actions/runs/47776863712  
+Verified implementation commit: `67ba7040caf758d51b92aebd52a51f6765cd94cc0ff5e7881aee0f4e7135f84a`
 
 ## 10. Unresolved AD-26 boundary
 
