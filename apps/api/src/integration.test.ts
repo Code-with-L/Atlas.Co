@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import test from 'node:test';
 import pg from 'pg';
@@ -7,7 +8,12 @@ import { createApp } from './app.js';
 import { getExecution, transitionExecution } from './d6/repository.js';
 import type { AgentService } from './agent/service.js';
 import { consumeBudget } from './agent/repository.js';
+import type { TrustGateway } from './authorization/gateway.js';
+import type { CrmService } from './crm/service.js';
 import type { DurableService } from './d6/service.js';
+import { WorkflowService } from './workflow/service.js';
+import { WorkflowWorker } from './workflow/worker.js';
+import type { WorkService } from './work/service.js';
 import { loadConfig } from './config.js';
 import { WORKER_PRINCIPAL_ID } from './identity/principal.js';
 import { Database } from './db/database.js';
@@ -21,6 +27,10 @@ let database: TestDatabase;
 let appDatabase: Database | undefined;
 let durable: DurableService | undefined;
 let agents: AgentService | undefined;
+let workflows: WorkflowService | undefined;
+let gateway: TrustGateway | undefined;
+let crmService: CrmService | undefined;
+let workService: WorkService | undefined;
 let server: Server;
 let baseUrl: string;
 let config: ReturnType<typeof loadConfig>;
@@ -104,6 +114,10 @@ test.before(async () => {
   appDatabase = services.database;
   durable = services.durable;
   agents = services.agents;
+  workflows = services.workflows;
+  gateway = services.gateway;
+  crmService = services.crm;
+  workService = services.work;
   const app = createApp(config, pino({ level: 'silent' }), services);
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -633,6 +647,561 @@ test('PD-09 tasks/activities and PD-10 dashboard are persistent, derived and aut
   assert.equal(deniedDashboard.status, 200);
   const deniedSummary = deniedDashboard.body as { tasks: { denied: boolean } };
   assert.equal(deniedSummary.tasks.denied, true);
+});
+
+test('D.8 workflow platform: versions, triggers, approvals, retry, replay, recovery and isolation', async () => {
+  assert.ok(workflows && gateway && crmService && workService && durable && appDatabase);
+  const wf = workflows as WorkflowService;
+  const trust = gateway as TrustGateway;
+  const durableService = durable as DurableService;
+  const headers = { 'x-atlas-organization': organizationId, 'x-atlas-workspace': workspaceId };
+  const scope = { organizationId, workspaceId };
+  const ownerClient = new pg.Client({ connectionString: database.ownerUrl });
+  await ownerClient.connect();
+  const ownerResult = await ownerClient.query<{ id: string }>(
+    `SELECT id FROM atlas_user WHERE subject = 'test-user'`,
+  );
+  const ownerUserId = ownerResult.rows[0]?.id;
+  await ownerClient.end();
+  assert.ok(ownerUserId);
+
+  const countTenantRows = async (sql: string, params: unknown[]) =>
+    appDatabase!.withTenant(
+      organizationId,
+      { actorId: ownerUserId, correlationId: 'd8-evidence' },
+      async (client) => {
+        const result = await client.query<{ count: string }>(sql, params);
+        return Number(result.rows[0]?.count ?? '0');
+      },
+    );
+
+  const record = await request('POST', '/v1/crm/records', {
+    cookies: ownerCookies,
+    headers,
+    body: { recordType: 'customer', name: 'D8 Relation' },
+  });
+  assert.equal(record.status, 201, JSON.stringify(record.body));
+  const recordId = record.body.id as string;
+
+  const baseSteps = (patchName: string) => [
+    {
+      stepKey: 'lookup',
+      stepType: 'action',
+      actionKey: 'crm.record.lookup',
+      config: { search: 'D8' },
+    },
+    {
+      stepKey: 'task',
+      stepType: 'action',
+      actionKey: 'work.task.create',
+      config: { title: 'D8 follow-up', relatedRecordId: '$ref:trigger.recordId' },
+    },
+    {
+      stepKey: 'approve',
+      stepType: 'approval',
+      actionKey: 'crm.record.update',
+      config: { recordId: '$ref:trigger.recordId', patch: { name: patchName } },
+    },
+    { stepKey: 'done', stepType: 'stop', config: { message: 'workflow finished' } },
+  ];
+
+  // --- Registry, immutable versions, pinned execution ---------------------
+  const created = await request('POST', '/v1/workflows', {
+    cookies: ownerCookies,
+    headers,
+    body: {
+      name: 'D8 Manual Flow',
+      description: 'Manual workflow with a governed update.',
+      draft: { triggerType: 'manual', steps: baseSteps('D8 Approved') },
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const definitionId = created.body.definition.id as string;
+  const versionOneId = created.body.version.id as string;
+  assert.equal(created.body.version.version, 1);
+
+  const publishOne = await request(
+    'POST',
+    `/v1/workflows/${definitionId}/versions/${versionOneId}/publish`,
+    { cookies: ownerCookies, headers },
+  );
+  assert.equal(publishOne.status, 200, JSON.stringify(publishOne.body));
+  assert.equal(publishOne.body.state, 'published');
+
+  const runOne = await request('POST', `/v1/workflows/${definitionId}/run`, {
+    cookies: ownerCookies,
+    headers,
+    body: { parameters: { recordId }, idempotencyKey: 'd8-manual-1' },
+  });
+  assert.equal(runOne.status, 201, JSON.stringify(runOne.body));
+  const instanceOneId = runOne.body.instance.id as string;
+  assert.equal(runOne.body.instance.status, 'waiting');
+  const stepStatuses = (runOne.body.stepRuns as Array<{ step_key: string; status: string }>).map(
+    (item) => `${item.step_key}:${item.status}`,
+  );
+  assert.ok(stepStatuses.includes('lookup:completed'));
+  assert.ok(stepStatuses.includes('task:completed'));
+  assert.ok(stepStatuses.includes('approve:waiting_approval'));
+  const approvalId = (runOne.body.approvals as Array<{ id: string; status: string }>)[0]?.id;
+  assert.ok(approvalId);
+  assert.equal((runOne.body.approvals as Array<{ status: string }>)[0]?.status, 'pending');
+
+  const replayRun = await request('POST', `/v1/workflows/${definitionId}/run`, {
+    cookies: ownerCookies,
+    headers,
+    body: { parameters: { recordId }, idempotencyKey: 'd8-manual-1' },
+  });
+  assert.equal(replayRun.status, 201);
+  assert.equal(replayRun.body.instance.id, instanceOneId);
+  assert.equal(
+    await countTenantRows(
+      `SELECT count(*)::text AS count FROM workflow_instance WHERE idempotency_key = $1`,
+      [`manual:${definitionId}:d8-manual-1`],
+    ),
+    1,
+  );
+
+  // Publish v2 while the v1 instance waits; the instance remains pinned to v1.
+  const draftTwo = await request('PUT', `/v1/workflows/${definitionId}/draft`, {
+    cookies: ownerCookies,
+    headers,
+    body: { triggerType: 'manual', steps: baseSteps('D8 Version Two') },
+  });
+  assert.equal(draftTwo.status, 200, JSON.stringify(draftTwo.body));
+  assert.equal(draftTwo.body.version.version, 2);
+  const publishTwo = await request(
+    'POST',
+    `/v1/workflows/${definitionId}/versions/${draftTwo.body.version.id}/publish`,
+    { cookies: ownerCookies, headers },
+  );
+  assert.equal(publishTwo.status, 200, JSON.stringify(publishTwo.body));
+
+  const decideOne = await request('POST', `/v1/durable/approvals/${approvalId}/decide`, {
+    cookies: ownerCookies,
+    headers,
+    body: { decision: 'approved', reason: 'exact operation reviewed' },
+  });
+  assert.equal(decideOne.status, 200, JSON.stringify(decideOne.body));
+  const resumeOne = await request('POST', `/v1/workflows/executions/${instanceOneId}/resume`, {
+    cookies: ownerCookies,
+    headers,
+  });
+  assert.equal(resumeOne.status, 200, JSON.stringify(resumeOne.body));
+  assert.equal(resumeOne.body.instance.status, 'completed');
+  const recordAfterOne = await request('GET', `/v1/crm/records/${recordId}`, {
+    cookies: ownerCookies,
+    headers,
+  });
+  assert.equal(
+    (recordAfterOne.body.record as { name: string }).name,
+    'D8 Approved',
+    'the in-flight instance used its pinned v1 definition',
+  );
+  const replayResume = await request('POST', `/v1/workflows/executions/${instanceOneId}/resume`, {
+    cookies: ownerCookies,
+    headers,
+  });
+  assert.equal(replayResume.status, 409, 'a consumed approval cannot be replayed');
+
+  // The D.6 execution linked to the approved step recorded v1, not v2.
+  const executionRows = await appDatabase.withTenant(
+    organizationId,
+    { actorId: ownerUserId, correlationId: 'd8-pin-evidence' },
+    (client) =>
+      client.query<{ fingerprint_input: Record<string, unknown> }>(
+        `SELECT e.fingerprint_input FROM wf_execution e
+         JOIN workflow_step_run s ON s.d6_execution_id = e.id
+         WHERE s.instance_id = $1`,
+        [instanceOneId],
+      ),
+  );
+  assert.equal(
+    (executionRows.rows[0]?.fingerprint_input as { parameters?: { workflowVersion?: number } })
+      ?.parameters?.workflowVersion,
+    1,
+  );
+
+  // --- Record-event trigger ----------------------------------------------
+  await wf.dispatchTriggers(scope, 'd8-drain');
+  const recordWorkflow = await request('POST', '/v1/workflows', {
+    cookies: ownerCookies,
+    headers,
+    body: {
+      name: 'D8 Record Trigger',
+      draft: {
+        triggerType: 'record_event',
+        triggerConfig: { recordType: 'customer', event: 'created' },
+        steps: [
+          {
+            stepKey: 'lookup',
+            stepType: 'action',
+            actionKey: 'crm.record.lookup',
+            config: { search: 'D8 Triggered' },
+          },
+          { stepKey: 'done', stepType: 'stop' },
+        ],
+      },
+    },
+  });
+  assert.equal(recordWorkflow.status, 201, JSON.stringify(recordWorkflow.body));
+  await request(
+    'POST',
+    `/v1/workflows/${recordWorkflow.body.definition.id}/versions/${recordWorkflow.body.version.id}/publish`,
+    { cookies: ownerCookies, headers },
+  );
+  const triggeredRecord = await request('POST', '/v1/crm/records', {
+    cookies: ownerCookies,
+    headers,
+    body: { recordType: 'customer', name: 'D8 Triggered Co' },
+  });
+  assert.equal(triggeredRecord.status, 201);
+  const delivered = await wf.dispatchTriggers(scope, 'd8-relay-1');
+  const triggerInstance = delivered.find(
+    (item) => item.definition_id === recordWorkflow.body.definition.id,
+  );
+  assert.ok(triggerInstance, 'record event created a workflow instance');
+  const afterTrigger = await request('GET', `/v1/workflows/executions/${triggerInstance.id}`, {
+    cookies: ownerCookies,
+    headers,
+  });
+  assert.equal(afterTrigger.body.instance.status, 'completed');
+  const secondDelivery = await wf.dispatchTriggers(scope, 'd8-relay-2');
+  assert.equal(
+    secondDelivery.some((item) => item.definition_id === recordWorkflow.body.definition.id),
+    false,
+    'duplicate delivery created no second instance',
+  );
+
+  // --- Schedule trigger ---------------------------------------------------
+  const scheduleWorkflow = await request('POST', '/v1/workflows', {
+    cookies: ownerCookies,
+    headers,
+    body: {
+      name: 'D8 Schedule',
+      draft: {
+        triggerType: 'schedule',
+        triggerConfig: { cron: '*/10 * * * *' },
+        steps: [{ stepKey: 'done', stepType: 'stop' }],
+      },
+    },
+  });
+  assert.equal(scheduleWorkflow.status, 201, JSON.stringify(scheduleWorkflow.body));
+  const schedulePublish = await request(
+    'POST',
+    `/v1/workflows/${scheduleWorkflow.body.definition.id}/versions/${scheduleWorkflow.body.version.id}/publish`,
+    { cookies: ownerCookies, headers },
+  );
+  assert.equal(schedulePublish.status, 200, JSON.stringify(schedulePublish.body));
+  const scheduleRow = await appDatabase.withTenant(
+    organizationId,
+    { actorId: ownerUserId, correlationId: 'd8-schedule' },
+    (client) =>
+      client.query<{ id: string; next_run_at: Date }>(
+        `SELECT id, next_run_at FROM workflow_schedule WHERE definition_id = $1`,
+        [scheduleWorkflow.body.definition.id],
+      ),
+  );
+  const dueAt = new Date(Date.now() - 60_000);
+  await appDatabase.withTenant(
+    organizationId,
+    { actorId: ownerUserId, correlationId: 'd8-schedule' },
+    (client) =>
+      client.query(`UPDATE workflow_schedule SET next_run_at = $2 WHERE id = $1`, [
+        scheduleRow.rows[0]?.id,
+        dueAt,
+      ]),
+  );
+  const scheduled = await wf.dispatchSchedules(scope, 'd8-schedule-1');
+  assert.equal(
+    scheduled.filter((item) => item.definition_id === scheduleWorkflow.body.definition.id).length,
+    1,
+  );
+  await appDatabase.withTenant(
+    organizationId,
+    { actorId: ownerUserId, correlationId: 'd8-schedule' },
+    (client) =>
+      client.query(`UPDATE workflow_schedule SET next_run_at = $2 WHERE id = $1`, [
+        scheduleRow.rows[0]?.id,
+        dueAt,
+      ]),
+  );
+  const scheduledAgain = await wf.dispatchSchedules(scope, 'd8-schedule-2');
+  assert.equal(
+    scheduledAgain.some((item) => item.definition_id === scheduleWorkflow.body.definition.id),
+    false,
+    'the same scheduled occurrence is deduplicated',
+  );
+
+  // --- Worker duplicate delivery -----------------------------------------
+  const worker = new WorkflowWorker({
+    database: appDatabase,
+    gateway: trust,
+    durable: durableService,
+    workflows: wf,
+  });
+  const firstJob = await worker.handleJob(scope, 'd8-job-1', instanceOneId, 'd8-worker');
+  assert.equal(firstJob.status, 'processed');
+  const duplicateJob = await worker.handleJob(scope, 'd8-job-1', instanceOneId, 'd8-worker');
+  assert.equal(duplicateJob.status, 'duplicate');
+
+  // --- Retry exhaustion, dead letter and controlled replay ----------------
+  const retryWorkflow = await request('POST', '/v1/workflows', {
+    cookies: ownerCookies,
+    headers,
+    body: {
+      name: 'D8 Retry Flow',
+      draft: {
+        triggerType: 'manual',
+        steps: [
+          {
+            stepKey: 'lookup',
+            stepType: 'action',
+            actionKey: 'crm.record.lookup',
+            config: { search: 'D8' },
+          },
+          { stepKey: 'done', stepType: 'stop' },
+        ],
+      },
+    },
+  });
+  assert.equal(retryWorkflow.status, 201, JSON.stringify(retryWorkflow.body));
+  await request(
+    'POST',
+    `/v1/workflows/${retryWorkflow.body.definition.id}/versions/${retryWorkflow.body.version.id}/publish`,
+    { cookies: ownerCookies, headers },
+  );
+  const retryInstanceId = randomUUID();
+  await appDatabase.withTenant(
+    organizationId,
+    { actorId: ownerUserId, correlationId: 'd8-retry', ...scope },
+    (client) =>
+      client.query(
+        `INSERT INTO workflow_instance
+           (id, organization_id, workspace_id, definition_id, version_id, trigger_type,
+            trigger_event_id, trigger_payload, requested_by, correlation_id, idempotency_key)
+         VALUES ($1,$2,$3,$4,$5,'manual','manual:retry-1','{}'::jsonb,$6,'d8-retry','manual:retry-1')`,
+        [
+          retryInstanceId,
+          organizationId,
+          workspaceId,
+          retryWorkflow.body.definition.id,
+          retryWorkflow.body.version.id,
+          ownerUserId,
+        ],
+      ),
+  );
+  const flaky = new WorkflowService(appDatabase, trust, durableService, crmService, workService, {
+    handlers: new Map([
+      [
+        'crm.record.lookup',
+        async () => {
+          throw Object.assign(new Error('deadlock'), { code: '40P01' });
+        },
+      ],
+    ]),
+    maxAttempts: 2,
+    random: () => 0.5,
+    backoffBaseMs: 1,
+    backoffCapMs: 2,
+  });
+  const retryFirst = await flaky.runInstance(scope, retryInstanceId, 'd8-retry-1');
+  assert.equal(retryFirst.status, 'retrying');
+  await appDatabase.withTenant(
+    organizationId,
+    { actorId: ownerUserId, correlationId: 'd8-retry' },
+    (client) =>
+      client.query(
+        `UPDATE workflow_instance SET available_at = now() - interval '1 second' WHERE id = $1`,
+        [retryInstanceId],
+      ),
+  );
+  const retrySecond = await flaky.runInstance(scope, retryInstanceId, 'd8-retry-2');
+  assert.equal(retrySecond.status, 'dead_letter');
+  const retryAttempts = await countTenantRows(
+    `SELECT count(*)::text AS count FROM workflow_step_run WHERE instance_id = $1`,
+    [retryInstanceId],
+  );
+  assert.equal(retryAttempts, 2);
+  const replay = await request('POST', `/v1/workflows/executions/${retryInstanceId}/replay`, {
+    cookies: ownerCookies,
+    headers,
+    body: { idempotencyKey: 'd8-replay-1', reason: 'transient cause fixed' },
+  });
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.equal(replay.body.instance.status, 'completed');
+  assert.equal(replay.body.instance.replayed_from_id, retryInstanceId);
+  const originalAfterReplay = await request('GET', `/v1/workflows/executions/${retryInstanceId}`, {
+    cookies: ownerCookies,
+    headers,
+  });
+  assert.equal(
+    originalAfterReplay.body.instance.status,
+    'dead_letter',
+    'original history is immutable',
+  );
+
+  // --- Uncertain outcome recovery and reconciliation ----------------------
+  const recoveryInstanceId = randomUUID();
+  await appDatabase.withTenant(
+    organizationId,
+    { actorId: ownerUserId, correlationId: 'd8-recovery', ...scope },
+    async (client) => {
+      await client.query(
+        `INSERT INTO workflow_instance
+           (id, organization_id, workspace_id, definition_id, version_id, trigger_type,
+            trigger_event_id, trigger_payload, requested_by, correlation_id, idempotency_key,
+            status, lease_owner, lease_token, lease_expires_at)
+         VALUES ($1,$2,$3,$4,$5,'manual','manual:recovery-1','{}'::jsonb,$6,'d8-recovery','manual:recovery-1',
+                 'running','crashed-worker',gen_random_uuid(), now() - interval '1 minute')`,
+        [
+          recoveryInstanceId,
+          organizationId,
+          workspaceId,
+          retryWorkflow.body.definition.id,
+          retryWorkflow.body.version.id,
+          ownerUserId,
+        ],
+      );
+      await client.query(
+        `INSERT INTO workflow_step_run
+           (id, organization_id, workspace_id, instance_id, step_key, position, attempt, status,
+            actor_id, input, lease_token, lease_expires_at, started_at)
+         VALUES ($1,$2,$3,$4,'lookup',0,1,'running',$5,'{}'::jsonb,gen_random_uuid(),
+                 now() - interval '1 minute', now() - interval '2 minutes')`,
+        [randomUUID(), organizationId, workspaceId, recoveryInstanceId, ownerUserId],
+      );
+    },
+  );
+  const recovered = await wf.recoverExpired(scope, 'd8-recovery-run');
+  assert.ok(recovered.some((item) => item.id === recoveryInstanceId));
+  const recoveredDetail = await request('GET', `/v1/workflows/executions/${recoveryInstanceId}`, {
+    cookies: ownerCookies,
+    headers,
+  });
+  assert.equal(recoveredDetail.body.instance.status, 'unresolved');
+  const recoveredStep = (recoveredDetail.body.stepRuns as Array<{ status: string }>).find(
+    (item) => item.status === 'unknown',
+  );
+  assert.ok(recoveredStep, 'the uncertain step is never silently retried');
+  const reconciled = await request(
+    'POST',
+    `/v1/workflows/executions/${recoveryInstanceId}/reconcile`,
+    {
+      cookies: ownerCookies,
+      headers,
+      body: { resolution: 'confirmed', externalKey: 'ext-1', detail: { checked: true } },
+    },
+  );
+  assert.equal(reconciled.status, 200, JSON.stringify(reconciled.body));
+  assert.equal(reconciled.body.status, 'failed');
+
+  // --- Material change invalidates an approval ---------------------------
+  const changeRun = await request('POST', `/v1/workflows/${definitionId}/run`, {
+    cookies: ownerCookies,
+    headers,
+    body: { parameters: { recordId }, idempotencyKey: 'd8-change-run' },
+  });
+  assert.equal(changeRun.status, 201, JSON.stringify(changeRun.body));
+  const changeApprovalId = (changeRun.body.approvals as Array<{ id: string }>)[0]?.id;
+  assert.ok(changeApprovalId);
+  await request('POST', `/v1/durable/approvals/${changeApprovalId}/decide`, {
+    cookies: ownerCookies,
+    headers,
+    body: { decision: 'approved' },
+  });
+  const changedRecord = await request('PATCH', `/v1/crm/records/${recordId}`, {
+    cookies: ownerCookies,
+    headers,
+    body: { company: 'Changed After Approval' },
+  });
+  assert.equal(changedRecord.status, 200, JSON.stringify(changedRecord.body));
+  const changedResume = await request(
+    'POST',
+    `/v1/workflows/executions/${changeRun.body.instance.id}/resume`,
+    { cookies: ownerCookies, headers },
+  );
+  assert.equal(changedResume.status, 409, 'a changed resource version invalidates the approval');
+  await request('POST', `/v1/workflows/executions/${changeRun.body.instance.id}/cancel`, {
+    cookies: ownerCookies,
+    headers,
+    body: {},
+  });
+
+  // --- Cancellation -------------------------------------------------------
+  const cancelRun = await request('POST', `/v1/workflows/${definitionId}/run`, {
+    cookies: ownerCookies,
+    headers,
+    body: { parameters: { recordId }, idempotencyKey: 'd8-cancel-run' },
+  });
+  assert.equal(cancelRun.status, 201);
+  assert.equal(cancelRun.body.instance.status, 'waiting');
+  const cancelled = await request(
+    'POST',
+    `/v1/workflows/executions/${cancelRun.body.instance.id}/cancel`,
+    { cookies: ownerCookies, headers, body: {} },
+  );
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+  assert.equal(cancelled.body.status, 'cancelled');
+
+  // --- Audit and tenant isolation ----------------------------------------
+  for (const action of [
+    'workflow.created',
+    'workflow.published',
+    'workflow.instance.started',
+    'workflow.step.completed',
+    'workflow.instance.completed',
+    'workflow.instance.replayed',
+    'workflow.instance.reconciled',
+  ]) {
+    assert.ok(
+      (await countTenantRows(`SELECT count(*)::text AS count FROM audit_event WHERE action = $1`, [
+        action,
+      ])) > 0,
+      `missing audit event ${action}`,
+    );
+  }
+
+  const otherOrg = await request('POST', '/v1/organizations', {
+    cookies: ownerCookies,
+    body: { name: 'D8 Other Tenant' },
+  });
+  assert.equal(otherOrg.status, 201);
+  const intruder = await signIn('valid-code-user2');
+  const crossTenant = await request('GET', '/v1/workflows', {
+    cookies: intruder.cookies,
+    headers: {
+      'x-atlas-organization': (otherOrg.body.organization as { id: string }).id,
+      'x-atlas-workspace': (otherOrg.body.workspace as { id: string }).id,
+    },
+  });
+  assert.equal(crossTenant.status, 403);
+
+  // --- Current permission revocation overrides a prior approval ----------
+  const revokedRun = await request('POST', `/v1/workflows/${definitionId}/run`, {
+    cookies: ownerCookies,
+    headers,
+    body: { parameters: { recordId }, idempotencyKey: 'd8-revoked-run' },
+  });
+  assert.equal(revokedRun.status, 201);
+  const revokedApprovalId = (revokedRun.body.approvals as Array<{ id: string }>)[0]?.id;
+  assert.ok(revokedApprovalId);
+  await request('POST', `/v1/durable/approvals/${revokedApprovalId}/decide`, {
+    cookies: ownerCookies,
+    headers,
+    body: { decision: 'approved' },
+  });
+  const deny = await request('POST', `/v1/organizations/${organizationId}/denies`, {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+    body: { action: 'workflow.execute', reasonCode: 'd8_revoked' },
+  });
+  assert.equal(deny.status, 201);
+  const revokedResume = await request(
+    'POST',
+    `/v1/workflows/executions/${revokedRun.body.instance.id}/resume`,
+    { cookies: ownerCookies, headers },
+  );
+  assert.equal(revokedResume.status, 403, 'current permissions override a prior approval');
 });
 
 test('D.7 governed agent platform: registry, identity, tools, approvals, budgets and traces', async () => {

@@ -128,8 +128,9 @@ export interface DashboardSummary {
     denied: boolean;
     executions: Array<{
       id: string;
+      source: 'agent' | 'workflow';
       status: string;
-      agentId: string;
+      label: string;
       requestedBy: string;
       createdAt: string;
     }>;
@@ -199,6 +200,123 @@ export interface AgentRunDetail {
   agent: Agent;
   version: AgentVersion;
   approval: Record<string, unknown> | null;
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  organization_id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowVersion {
+  id: string;
+  definition_id: string;
+  version: number;
+  state: 'draft' | 'published';
+  trigger_type: 'manual' | 'record_event' | 'schedule' | 'internal_event';
+  trigger_config: Record<string, unknown>;
+  checksum: string | null;
+  created_at: string;
+  published_at: string | null;
+}
+
+export interface WorkflowActionDefinition {
+  key: string;
+  version: string;
+  description: string;
+  requiredAction: string;
+  riskTier: string;
+  approvalRequired: boolean;
+  idempotent: boolean;
+}
+
+export interface WorkflowInstance {
+  id: string;
+  definition_id: string;
+  version_id: string;
+  trigger_type: string;
+  trigger_event_id: string;
+  requested_by: string;
+  status:
+    | 'created'
+    | 'running'
+    | 'waiting'
+    | 'retrying'
+    | 'cancel_requested'
+    | 'completed'
+    | 'cancelled'
+    | 'failed'
+    | 'dead_letter'
+    | 'unresolved';
+  current_position: number;
+  attempt: number;
+  failure_class: 'transient' | 'permanent' | null;
+  halt_reason?: string | null;
+  outcome: Record<string, unknown> | null;
+  replayed_from_id: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export interface WorkflowStepRun {
+  id: string;
+  step_key: string;
+  position: number;
+  attempt: number;
+  status: string;
+  input: Record<string, unknown> | null;
+  output: Record<string, unknown> | null;
+  failure_class: string | null;
+  error_code: string | null;
+  approval_id: string | null;
+  d6_execution_id: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface WorkflowEvent {
+  id: string;
+  sequence: number;
+  event_type: string;
+  from_status: string | null;
+  to_status: string | null;
+  actor_id: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface WorkflowExecutionDetail {
+  instance: WorkflowInstance;
+  version: WorkflowVersion;
+  definition: WorkflowDefinition;
+  steps: Array<{
+    id: string;
+    step_key: string;
+    position: number;
+    step_type: string;
+    action_key: string | null;
+    config: Record<string, unknown>;
+    condition: Record<string, unknown> | null;
+  }>;
+  stepRuns: WorkflowStepRun[];
+  events: WorkflowEvent[];
+  approvals: Array<{
+    id: string;
+    status: string;
+    operation_fingerprint: string;
+    fingerprint_input: Record<string, unknown>;
+    expires_at: string;
+    requested_by: string;
+    decision_by: string | null;
+    decision_reason: string | null;
+  }>;
 }
 
 export interface OrganizationMembership {
@@ -429,6 +547,104 @@ export const api = {
     request<{ id: string; status: string }>(
       `/durable/approvals/${id}/decide`,
       { method: 'POST', body: JSON.stringify({ decision }) },
+      context,
+    ),
+
+  workflows: (context: ContextHeaders) =>
+    request<{ workflows: WorkflowDefinition[] }>('/workflows', {}, context),
+  workflow: (id: string, context: ContextHeaders) =>
+    request<{
+      definition: WorkflowDefinition;
+      versions: WorkflowVersion[];
+      executions: WorkflowInstance[];
+      draft: {
+        version: WorkflowVersion;
+        steps: Array<{
+          step_key: string;
+          step_type: 'action' | 'condition' | 'approval' | 'stop';
+          action_key: string | null;
+          config: Record<string, unknown>;
+          condition: Record<string, unknown> | null;
+        }>;
+      } | null;
+    }>(`/workflows/${id}`, {}, context),
+  createWorkflow: (body: Record<string, unknown>, context: ContextHeaders) =>
+    request<{ definition: WorkflowDefinition; version: WorkflowVersion }>(
+      '/workflows',
+      { method: 'POST', body: JSON.stringify(body) },
+      context,
+    ),
+  saveWorkflowDraft: (id: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<{ version: WorkflowVersion }>(
+      `/workflows/${id}/draft`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      },
+      context,
+    ),
+  publishWorkflow: (id: string, versionId: string, context: ContextHeaders) =>
+    request<WorkflowVersion>(
+      `/workflows/${id}/versions/${versionId}/publish`,
+      { method: 'POST' },
+      context,
+    ),
+  setWorkflowEnabled: (id: string, enabled: boolean, context: ContextHeaders) =>
+    request<WorkflowDefinition>(
+      `/workflows/${id}/${enabled ? 'enable' : 'disable'}`,
+      { method: 'POST' },
+      context,
+    ),
+  workflowActions: (context: ContextHeaders) =>
+    request<{ actions: WorkflowActionDefinition[] }>('/workflows/actions', {}, context),
+  workflowExecutions: (context: ContextHeaders) =>
+    request<{ executions: WorkflowInstance[] }>('/workflows/executions', {}, context),
+  workflowExecution: (id: string, context: ContextHeaders) =>
+    request<WorkflowExecutionDetail>(`/workflows/executions/${id}`, {}, context),
+  runWorkflow: (id: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<WorkflowExecutionDetail>(
+      `/workflows/${id}/run`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      context,
+    ),
+  resumeWorkflowExecution: (id: string, context: ContextHeaders) =>
+    request<WorkflowExecutionDetail>(
+      `/workflows/executions/${id}/resume`,
+      { method: 'POST' },
+      context,
+    ),
+  cancelWorkflowExecution: (id: string, context: ContextHeaders) =>
+    request<WorkflowInstance>(
+      `/workflows/executions/${id}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      },
+      context,
+    ),
+  replayWorkflowExecution: (id: string, body: Record<string, unknown>, context: ContextHeaders) =>
+    request<WorkflowExecutionDetail>(
+      `/workflows/executions/${id}/replay`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      context,
+    ),
+  reconcileWorkflowExecution: (
+    id: string,
+    body: Record<string, unknown>,
+    context: ContextHeaders,
+  ) =>
+    request<WorkflowInstance>(
+      `/workflows/executions/${id}/reconcile`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
       context,
     ),
 };

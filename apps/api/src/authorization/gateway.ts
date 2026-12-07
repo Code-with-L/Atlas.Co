@@ -30,9 +30,20 @@ const WORKSPACE_SPECIFIC_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'agent.manage',
   'agent.execute',
   'agent.run.read',
+  'workflow.read',
+  'workflow.create',
+  'workflow.publish',
+  'workflow.execute',
+  'workflow.cancel',
+  'workflow.replay',
+  'workflow.manage',
 ]);
 
-const WORKER_ACTIONS: ReadonlySet<Action> = new Set<Action>(['execution.manage', 'durable.manage']);
+const WORKER_ACTIONS: ReadonlySet<Action> = new Set<Action>([
+  'execution.manage',
+  'durable.manage',
+  'workflow.manage',
+]);
 
 export interface Scope {
   organizationId?: string;

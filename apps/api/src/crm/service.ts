@@ -1,4 +1,5 @@
 import { appendAudit } from '../authorization/audit.js';
+import { publishPlatformEvent } from '../events/platform-events.js';
 import type { Scope, TrustGateway } from '../authorization/gateway.js';
 import type { Database } from '../db/database.js';
 import { forbidden, notFound, unprocessable } from '../http/errors.js';
@@ -140,6 +141,19 @@ export class CrmService {
       await audit(client, ctx, 'crm.record.created', 'crm_record', record.id, reference, {
         recordType: record.record_type,
       });
+      // Durable platform event for workflow record-event triggers; commits with
+      // the business change through the approved D.6 outbox.
+      await publishPlatformEvent(client, scope, {
+        eventType: 'crm.record.created',
+        eventId: `crm.record.created:${record.id}`,
+        aggregateType: 'crm_record',
+        aggregateId: record.id,
+        payload: {
+          recordId: record.id,
+          recordType: record.record_type,
+          actorId: ctx.principal.userId,
+        },
+      });
       return record;
     });
   }
@@ -178,6 +192,17 @@ export class CrmService {
       if (!updated) throw notFound();
       await audit(client, ctx, 'crm.record.updated', 'crm_record', id, reference, {
         fields: Object.keys(patch),
+      });
+      await publishPlatformEvent(client, scope, {
+        eventType: 'crm.record.updated',
+        eventId: `crm.record.updated:${id}:${updated.updated_at.toISOString()}`,
+        aggregateType: 'crm_record',
+        aggregateId: id,
+        payload: {
+          recordId: id,
+          recordType: updated.record_type,
+          actorId: ctx.principal.userId,
+        },
       });
       return updated;
     });

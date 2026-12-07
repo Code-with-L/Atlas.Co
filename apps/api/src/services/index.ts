@@ -1,6 +1,7 @@
 import type { Config } from '../config.js';
 import { AgentService } from '../agent/service.js';
 import { createProvider } from '../agent/provider.js';
+import { WorkflowService } from '../workflow/service.js';
 import { TrustGateway } from '../authorization/gateway.js';
 import { CrmService } from '../crm/service.js';
 import { WorkService } from '../work/service.js';
@@ -26,6 +27,7 @@ export interface Services {
   work?: WorkService;
   durable?: DurableService;
   agents?: AgentService;
+  workflows?: WorkflowService;
 }
 
 export function createServices(config: Config): Services {
@@ -47,5 +49,6 @@ export function createServices(config: Config): Services {
     work,
     durable,
     agents: new AgentService(database, gateway, durable, crm, work, (id) => createProvider(id)),
+    workflows: new WorkflowService(database, gateway, durable, crm, work),
   };
 }

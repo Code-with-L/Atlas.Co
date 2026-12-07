@@ -549,11 +549,21 @@ export function DashboardPage(): JSX.Element {
                     label: 'Status',
                     render: (item) => item.status.replaceAll('_', ' '),
                   },
-                  { key: 'agent', label: 'Agent', render: (item) => item.agentId.slice(0, 8) },
+                  { key: 'source', label: 'Source', render: (item) => item.label },
                   {
                     key: 'detail',
                     label: 'Detail',
-                    render: (item) => <Link to={`/agents/runs/${item.id}`}>Inspect run</Link>,
+                    render: (item) => (
+                      <Link
+                        to={
+                          item.source === 'workflow'
+                            ? `/workflows/executions/${item.id}`
+                            : `/agents/runs/${item.id}`
+                        }
+                      >
+                        Inspect run
+                      </Link>
+                    ),
                   },
                 ]}
                 rows={data.executions.executions}

@@ -1,5 +1,6 @@
 import { listRuns as listAgentRuns } from '../agent/repository.js';
 import { appendAudit } from '../authorization/audit.js';
+import { listInstances as listWorkflowInstances } from '../workflow/repository.js';
 import type { Scope, TrustGateway } from '../authorization/gateway.js';
 import { getRecord } from '../crm/repository.js';
 import type { Database } from '../db/database.js';
@@ -257,19 +258,41 @@ export class WorkService {
         'agent.run.read',
         ctx.correlationId,
       );
-      const executions = agentAllowed
-        ? {
-            available: true,
-            denied: false,
-            executions: (await listAgentRuns(client, scope)).slice(0, 10).map((run) => ({
-              id: run.id,
-              status: run.status,
-              agentId: run.agent_id,
-              requestedBy: run.requested_by,
-              createdAt: run.created_at.toISOString(),
-            })),
-          }
-        : { available: false, denied: true, executions: [] };
+      const workflowAllowed = await this.gateway.can(
+        ctx.principal,
+        ctx.scope,
+        'workflow.read',
+        ctx.correlationId,
+      );
+      const agentRuns = agentAllowed ? await listAgentRuns(client, scope) : [];
+      const workflowRuns = workflowAllowed ? await listWorkflowInstances(client, scope, 20) : [];
+      const executions =
+        agentAllowed || workflowAllowed
+          ? {
+              available: true,
+              denied: false,
+              executions: [
+                ...agentRuns.map((run) => ({
+                  id: run.id,
+                  source: 'agent' as const,
+                  status: run.status,
+                  label: 'Agent run',
+                  requestedBy: run.requested_by,
+                  createdAt: run.created_at.toISOString(),
+                })),
+                ...workflowRuns.map((run) => ({
+                  id: run.id,
+                  source: 'workflow' as const,
+                  status: run.status,
+                  label: 'Workflow',
+                  requestedBy: run.requested_by,
+                  createdAt: run.created_at.toISOString(),
+                })),
+              ]
+                .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+                .slice(0, 10),
+            }
+          : { available: false, denied: true, executions: [] };
       return { pipeline, tasks, activities, executions };
     });
   }

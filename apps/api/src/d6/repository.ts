@@ -82,6 +82,7 @@ export interface OutboxRow {
   lease_token: string | null;
   lease_expires_at: Date | null;
   published_at: Date | null;
+  created_at: Date;
 }
 
 export interface InboxRow {
@@ -597,6 +598,7 @@ export async function claimOutbox(
   leaseOwner: string,
   leaseSeconds: number,
   limit: number,
+  eventTypes?: string[] | null,
 ): Promise<OutboxRow[]> {
   const result = await client.query<OutboxRow>(
     `UPDATE wf_outbox SET status = 'claimed', lease_owner = $1,
@@ -608,9 +610,10 @@ export async function claimOutbox(
          AND available_at <= now()
          AND (lease_expires_at IS NULL OR lease_expires_at <= now())
          AND attempts < 5
+         AND ($4::text[] IS NULL OR event_type = ANY($4::text[]))
        ORDER BY available_at, id FOR UPDATE SKIP LOCKED LIMIT $3
      ) RETURNING *`,
-    [leaseOwner, leaseSeconds, limit],
+    [leaseOwner, leaseSeconds, limit, eventTypes ?? null],
   );
   return result.rows;
 }

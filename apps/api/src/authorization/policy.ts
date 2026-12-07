@@ -26,6 +26,13 @@ export const ACTIONS = [
   'agent.manage',
   'agent.execute',
   'agent.run.read',
+  'workflow.read',
+  'workflow.create',
+  'workflow.publish',
+  'workflow.execute',
+  'workflow.cancel',
+  'workflow.replay',
+  'workflow.manage',
 ] as const;
 
 export type Action = (typeof ACTIONS)[number];
@@ -59,6 +66,12 @@ const ADMIN_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'agent.manage',
   'agent.execute',
   'agent.run.read',
+  'workflow.read',
+  'workflow.create',
+  'workflow.publish',
+  'workflow.execute',
+  'workflow.cancel',
+  'workflow.replay',
 ]);
 const MEMBER_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'organization.read',
@@ -76,6 +89,9 @@ const MEMBER_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'approval.read',
   'execution.read',
   'agent.run.read',
+  'workflow.read',
+  'workflow.execute',
+  'workflow.cancel',
 ]);
 
 export interface DenyRule {

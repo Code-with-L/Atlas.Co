@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './auth-context.js';
 import { CrmListsPage, CrmRecordDetailPage, CrmRecordsPage, PipelinesPage } from './crm-pages.js';
 import { DashboardPage, TaskDetailPage, TasksPage } from './work-pages.js';
 import { AgentDetailPage, AgentRunDetailPage, AgentsPage } from './agent-pages.js';
+import { WorkflowDetailPage, WorkflowExecutionPage, WorkflowListPage } from './workflow-pages.js';
 import {
   AccessDeniedPage,
   AccountPage,
@@ -187,6 +188,30 @@ export function App(): JSX.Element {
           element={
             <RequireAuth>
               <AgentsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path={APP_ROUTES.workflows}
+          element={
+            <RequireAuth>
+              <WorkflowListPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/workflows/executions/:id"
+          element={
+            <RequireAuth>
+              <WorkflowExecutionPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/workflows/:id"
+          element={
+            <RequireAuth>
+              <WorkflowDetailPage />
             </RequireAuth>
           }
         />
