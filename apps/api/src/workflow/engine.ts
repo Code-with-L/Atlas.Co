@@ -219,28 +219,43 @@ export class WorkflowEngine {
 
   /** Drive one instance until it waits, retries or reaches a terminal state. */
   async runInstance(scope: Scope, instanceId: string, correlationId: string): Promise<InstanceRow> {
+    const current = await this.tx(scope, correlationId, (client) =>
+      getInstance(client, scope, instanceId),
+    );
+    if (!current) throw notFound();
+    if (isTerminal(current.status)) return current;
+    if (current.cancel_requested_at) return this.cancelNow(scope, current, correlationId);
+    if (current.status === 'waiting') return current;
+    const claimed = await this.tx(scope, correlationId, (client) =>
+      claimInstanceById(client, scope, instanceId, 'workflow-engine', WORKFLOW_LEASE_SECONDS),
+    );
+    if (!claimed) return current;
+    return this.drive(scope, claimed, correlationId);
+  }
+
+  /** Execute steps while holding the single lease taken by the caller. */
+  private async drive(
+    scope: Scope,
+    claimed: InstanceRow,
+    correlationId: string,
+  ): Promise<InstanceRow> {
     for (let guard = 0; guard < MAX_INSTANCE_LOOP; guard++) {
       const current = await this.tx(scope, correlationId, (client) =>
-        getInstance(client, scope, instanceId),
+        getInstance(client, scope, claimed.id),
       );
       if (!current) throw notFound();
       if (isTerminal(current.status)) return current;
       if (current.cancel_requested_at) return this.cancelNow(scope, current, correlationId);
       if (current.status === 'waiting') return current;
 
-      const claimed = await this.tx(scope, correlationId, (client) =>
-        claimInstanceById(client, scope, instanceId, 'workflow-engine', WORKFLOW_LEASE_SECONDS),
-      );
-      if (!claimed) return current;
-
       const steps = await this.tx(scope, correlationId, (client) =>
-        listSteps(client, scope, claimed.version_id),
+        listSteps(client, scope, current.version_id),
       );
-      const next = steps.find((step) => step.position >= claimed.current_position);
+      const next = steps.find((step) => step.position >= current.current_position);
       if (!next) {
-        return this.complete(scope, claimed, correlationId, { reason: 'all_steps_completed' });
+        return this.complete(scope, current, correlationId, { reason: 'all_steps_completed' });
       }
-      const result = await this.executeStep(scope, claimed, next, correlationId);
+      const result = await this.executeStep(scope, current, next, correlationId);
       if (result !== 'continue') return result;
     }
     throw conflict('Workflow exceeded its bounded step loop.');
@@ -1153,7 +1168,6 @@ export class WorkflowEngine {
       claimDueInstance(client, scope, 'workflow-engine', WORKFLOW_LEASE_SECONDS),
     );
     if (!claimed) return null;
-    await this.tx(scope, correlationId, (client) => markInstanceRunning(client, scope, claimed.id));
-    return this.runInstance(scope, claimed.id, correlationId);
+    return this.drive(scope, claimed, correlationId);
   }
 }
