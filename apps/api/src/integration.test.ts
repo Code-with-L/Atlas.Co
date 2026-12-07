@@ -694,13 +694,13 @@ test('D.8 workflow platform: versions, triggers, approvals, retry, replay, recov
       stepKey: 'task',
       stepType: 'action',
       actionKey: 'work.task.create',
-      config: { title: 'D8 follow-up', relatedRecordId: '$ref:trigger.recordId' },
+      config: { title: 'D8 follow-up', relatedRecordId: '$ref:trigger.parameters.recordId' },
     },
     {
       stepKey: 'approve',
       stepType: 'approval',
       actionKey: 'crm.record.update',
-      config: { recordId: '$ref:trigger.recordId', patch: { name: patchName } },
+      config: { recordId: '$ref:trigger.parameters.recordId', patch: { name: patchName } },
     },
     { stepKey: 'done', stepType: 'stop', config: { message: 'workflow finished' } },
   ];
@@ -735,7 +735,11 @@ test('D.8 workflow platform: versions, triggers, approvals, retry, replay, recov
   });
   assert.equal(runOne.status, 201, JSON.stringify(runOne.body));
   const instanceOneId = runOne.body.instance.id as string;
-  assert.equal(runOne.body.instance.status, 'waiting');
+  assert.equal(
+    runOne.body.instance.status,
+    'waiting',
+    JSON.stringify({ outcome: runOne.body.outcome, stepRuns: runOne.body.stepRuns }),
+  );
   const stepStatuses = (runOne.body.stepRuns as Array<{ step_key: string; status: string }>).map(
     (item) => `${item.step_key}:${item.status}`,
   );
