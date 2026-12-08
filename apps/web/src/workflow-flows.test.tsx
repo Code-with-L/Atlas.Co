@@ -150,6 +150,9 @@ test('workflow list renders persisted definitions and executions', async () => {
   await waitFor(() => expect(screen.getByText('Lead follow-up')).toBeDefined());
   expect(screen.getByText('Enabled')).toBeDefined();
   expect(screen.getAllByText('waiting').length).toBeGreaterThan(0);
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Workflows');
+  expect(screen.getByRole('navigation', { name: 'ATLAS navigation' })).toBeDefined();
+  expect(screen.getByRole('main')).toBeDefined();
 });
 
 test('workflow execution shows the exact operation awaiting approval', async () => {

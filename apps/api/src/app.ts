@@ -14,6 +14,20 @@ export function createApp(config: Config, logger: Logger, services?: Services): 
   const resolved = services ?? createServices(config);
 
   app.disable('x-powered-by');
+  // Conservative defaults for a JSON API: no framing, no sniffing, no
+  // referrer leakage, no caching of tenant data, and no active content.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    );
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.use(correlationMiddleware);
 
   app.use((req, res, next) => {

@@ -2955,14 +2955,62 @@ test('database is non-privileged and RLS is forced', async () => {
            AND relrowsecurity AND relforcerowsecurity ORDER BY relname`,
       );
       const forcedTables = forced.rows.map((row) => row.relname);
-      for (const table of [
+      // D.9 tenant-isolation evidence matrix: every tenant-owned table in every
+      // implemented module must be present, not a sample.
+      const tenantTables = [
         'organization_membership',
         'workspace',
         'workspace_membership',
         'permission_deny',
         'audit_event',
-      ]) {
+        'crm_record',
+        'crm_association',
+        'pipeline_stage',
+        'crm_list',
+        'crm_list_entry',
+        'wm_task',
+        'wm_activity',
+        'wf_approval',
+        'wf_execution',
+        'wf_execution_transition',
+        'wf_outbox',
+        'wf_inbox',
+        'wf_reconciliation',
+        'ai_agent',
+        'ai_agent_version',
+        'ai_agent_run',
+        'ai_agent_trace',
+        'workflow_definition',
+        'workflow_version',
+        'workflow_step',
+        'workflow_instance',
+        'workflow_step_run',
+        'workflow_instance_event',
+        'workflow_schedule',
+      ];
+      for (const table of tenantTables) {
         assert.ok(forcedTables.includes(table), `${table} must have FORCE ROW LEVEL SECURITY`);
+      }
+
+      // Append-only history: the runtime role may not mutate operational
+      // transition evidence or the immutable audit trail.
+      for (const table of [
+        'audit_event',
+        'wf_execution_transition',
+        'workflow_instance_event',
+        'ai_agent_trace',
+      ]) {
+        const privileges = await client.query<{ privilege: string }>(
+          `SELECT privilege_type AS privilege FROM information_schema.role_table_grants
+           WHERE table_schema = 'public' AND table_name = $1 AND grantee = current_user
+           ORDER BY privilege_type`,
+          [table],
+        );
+        const granted = privileges.rows.map((row) => row.privilege);
+        assert.ok(granted.includes('SELECT'), `${table} must be readable`);
+        assert.ok(granted.includes('INSERT'), `${table} must be appendable`);
+        assert.equal(granted.includes('UPDATE'), false, `${table} must not be mutable`);
+        assert.equal(granted.includes('DELETE'), false, `${table} must not be deletable`);
       }
     },
   );

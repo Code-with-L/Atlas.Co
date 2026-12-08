@@ -219,7 +219,7 @@ a {
 
 .button:disabled {
   cursor: not-allowed;
-  color: var(--atlas-color-text-secondary);
+  color: var(--atlas-color-text-secondary-accessible);
 }
 
 .button-primary {
