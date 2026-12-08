@@ -2996,6 +2996,7 @@ test('database is non-privileged and RLS is forced', async () => {
       // transition evidence or the immutable audit trail.
       for (const table of [
         'audit_event',
+        'wm_activity',
         'wf_execution_transition',
         'workflow_instance_event',
         'ai_agent_trace',
