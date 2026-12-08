@@ -151,7 +151,7 @@ test('workflow list renders persisted definitions and executions', async () => {
   expect(screen.getByText('Enabled')).toBeDefined();
   expect(screen.getAllByText('waiting').length).toBeGreaterThan(0);
   expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Workflows');
-  expect(screen.getByRole('navigation', { name: 'ATLAS navigation' })).toBeDefined();
+  expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toBeDefined();
   expect(screen.getByRole('main')).toBeDefined();
 });
 
