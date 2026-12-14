@@ -25,3 +25,53 @@ test('loadConfig rejects an invalid port with a readable message', () => {
     assert.match(formatConfigError(parsed.error), /Invalid environment configuration: PORT/);
   }
 });
+
+const productionBase = {
+  NODE_ENV: 'production',
+  DATABASE_URL: 'postgresql://atlas_app@db:5432/atlas',
+  DATABASE_MIGRATION_URL: 'postgresql://atlas_owner@db:5432/atlas',
+  OIDC_ISSUER: 'https://issuer.example',
+  OIDC_AUDIENCE: 'atlas',
+  OIDC_JWKS_URL: 'https://issuer.example/jwks',
+  OIDC_CLIENT_ID: 'atlas-client',
+  OIDC_REDIRECT_URI: 'https://app.example/auth/callback',
+  APP_BASE_URL: 'https://app.example',
+};
+
+test('production requires database and OIDC configuration', () => {
+  assert.doesNotThrow(() => loadConfig(productionBase));
+  for (const key of [
+    'DATABASE_URL',
+    'DATABASE_MIGRATION_URL',
+    'OIDC_ISSUER',
+    'OIDC_AUDIENCE',
+    'OIDC_JWKS_URL',
+    'OIDC_CLIENT_ID',
+    'OIDC_REDIRECT_URI',
+  ] as const) {
+    assert.throws(
+      () => loadConfig({ ...productionBase, [key]: undefined }),
+      (error: unknown) => error instanceof Error && error.message.includes(key),
+      `${key} must be required in production`,
+    );
+  }
+});
+
+test('production rejects insecure transport and test-only static JWKS', () => {
+  assert.throws(
+    () => loadConfig({ ...productionBase, OIDC_ISSUER: 'http://issuer.example' }),
+    /OIDC_ISSUER/,
+  );
+  assert.throws(
+    () => loadConfig({ ...productionBase, APP_BASE_URL: 'http://app.example' }),
+    /APP_BASE_URL/,
+  );
+  assert.throws(
+    () =>
+      loadConfig({
+        ...productionBase,
+        OIDC_JWKS_JSON: JSON.stringify({ keys: [] }),
+      }),
+    /OIDC_JWKS_JSON/,
+  );
+});

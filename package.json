@@ -15,6 +15,7 @@
     "dev:api": "npm run dev --workspace @atlas/api",
     "dev:web": "npm run dev --workspace @atlas/web",
     "start:api": "npm run start --workspace @atlas/api",
+    "worker": "npm run worker --workspace @atlas/api",
     "start:web": "npm run preview --workspace @atlas/web",
     "typecheck": "npm run typecheck --workspace @atlas/api && npm run typecheck --workspace @atlas/web",
     "lint": "eslint .",
