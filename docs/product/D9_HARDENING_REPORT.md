@@ -71,7 +71,7 @@ Verified from the runtime role (`atlas_app`, non-owner, non-superuser, `NOBYPASS
 
 | NFR | Status | Evidence / gap |
 | --- | --- | --- |
-| NFR-01 automated P0 coverage | Partial | P0 suites pass across all capabilities; the exact coverage threshold is an open AD-15 decision, so no percentage is claimed. |
+| NFR-01 automated P0 coverage | Partial | P0 suites pass across all capabilities. Measured API unit coverage (Node built-in coverage): **54.78% lines, 80.25% branches, 27.85% functions**; database-dependent paths are covered by the hosted integration suite and are not counted here. The exact threshold remains an open AD-15 decision, so no target is claimed. |
 | NFR-02 no tenant/auth bypass | Verified | Cross-surface hosted suite; forced RLS matrix; non-privileged role. |
 | NFR-03 untrusted input | Verified | Adversarial trigger/prompt/tool tests in D.7/D.8 and strict schemas. |
 | NFR-04 secrets and rotation | Partial | Static scan passes and no secrets are in source; managed-store adapter and rotation test depend on the open deployment secrets decision (D.10). |
