@@ -17,6 +17,7 @@
 | Tenant-table and privilege matrix | `apps/api/src/integration.test.ts` | Every tenant table and every append-only table is asserted, not sampled. |
 | Header, redaction, cookie and credential-scan tests | `apps/api/src/app.test.ts`, `logger.test.ts`, `identity/cookies.test.ts`, `security/secret-scan.test.ts` | Automated NFR evidence. |
 | Shared-component accessibility tests | `apps/web/src/accessibility.test.tsx` | Table, field, state, dialog and button semantics. |
+| Automated axe-core scans (dev-only, MIT) | `apps/web/src/a11y-axe.test.tsx` | Zero violations on the shared primitives, an open dialog and the workflow workspace; colour contrast is disabled because jsdom cannot compute rendered colours and is covered by the token audit. |
 
 ## 2. Tenant isolation evidence matrix
 
@@ -41,6 +42,7 @@ Verified from the runtime role (`atlas_app`, non-owner, non-superuser, `NOBYPASS
 ## 4. Accessibility
 
 - Automated structural tests cover: table caption and scoped headers; label/control association; `aria-live` status panels; modal dialog semantics and Escape close; accessible button names and disabled state; page-level `h1`, primary navigation landmark and main landmark.
+- Automated axe-core scans (dev-only dependency, MIT) report zero violations on the shared primitives, an open dialog and the workflow workspace. Rendered colour contrast is disabled in jsdom and remains covered by the design-token audit.
 - Manual design review against the Brand & Design Brief: focus rings are 2 px ink with offset; status is conveyed by text as well as colour; the approval operation is selectable text; touch targets and responsive breakpoints follow the existing shell.
 - Contrast: small secondary text uses `#6B6B6B`; the remaining `#777777` text token was removed from disabled controls.
 - Remaining manual checks (screen-reader passes, zoom/reflow, 390 px device testing) belong to product acceptance and are not claimed as automated.
