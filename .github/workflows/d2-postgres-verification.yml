@@ -149,5 +149,27 @@ jobs:
           grep -q '"service":"atlas-api"' "$LOG"
           grep -q '"environment":"production"' "$LOG"
 
+          # Restore-verification rehearsal: clone the release database (no
+          # connections remain), prove the ledger and forced-RLS surface
+          # survive, then start the API against the restored copy. This
+          # rehearses the restore checklist, not a backup product or RPO/RTO.
+          RESTORE_DB=atlas_restore_rehearsal
+          psql "$OWNER/postgres" -c "DROP DATABASE IF EXISTS ${RESTORE_DB} WITH (FORCE)"
+          psql "$OWNER/postgres" -c "CREATE DATABASE ${RESTORE_DB} TEMPLATE ${DB}"
+          RESTORED_LEDGER=$(psql "$OWNER/${RESTORE_DB}" -tAc "SELECT count(*) FROM atlas_migrations")
+          test "$RESTORED_LEDGER" = "$LEDGER_BEFORE"
+          RLS_SOURCE=$(psql "$OWNER/${DB}" -tAc "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND relrowsecurity AND relforcerowsecurity")
+          RLS_RESTORED=$(psql "$OWNER/${RESTORE_DB}" -tAc "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND relrowsecurity AND relforcerowsecurity")
+          test "$RLS_SOURCE" = "$RLS_RESTORED"
+          test "$(psql "$OWNER/${RESTORE_DB}" -tAc "SELECT usebypassrls FROM pg_user WHERE usename='atlas_app'")" = "f"
+
+          APP_URL="postgresql://atlas_app@127.0.0.1:5432/${RESTORE_DB}"
+          start_api
+          wait_ready
+          verify_ready
+          kill "$API_PID" || true
+          wait "$API_PID" || true
+
+          psql "$OWNER/postgres" -c "DROP DATABASE ${RESTORE_DB} WITH (FORCE)"
           psql "$OWNER/postgres" -c "DROP DATABASE ${DB} WITH (FORCE)"
-          echo "Deployment rehearsal passed: migrate, idempotent re-migrate, build, start, readiness, restart, structured logs."
+          echo "Deployment rehearsal passed: migrate, idempotent re-migrate, build, start, readiness, restart, restore verification, structured logs."
