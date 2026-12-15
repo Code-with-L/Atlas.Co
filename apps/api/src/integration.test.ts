@@ -295,6 +295,11 @@ let ownerCookies: ReturnType<typeof jar>;
 test('authenticated non-member cannot access an organisation or change tenant IDs', async () => {
   const owner = await signIn();
   ownerCookies = owner.cookies;
+  // Before a tenant is selected the user must still be able to list their own
+  // (membership-scoped) organisations; this is the onboarding path.
+  const ownOrganizations = await request('GET', '/v1/organizations', { cookies: owner.cookies });
+  assert.equal(ownOrganizations.status, 200, JSON.stringify(ownOrganizations.body));
+  assert.equal(Array.isArray(ownOrganizations.body.organizations), true);
   const created = await request('POST', '/v1/organizations', {
     cookies: owner.cookies,
     body: { name: 'Boundary Org' },
@@ -2613,6 +2618,17 @@ test('workspace boundaries, explicit deny and last-owner invariants hold', async
   });
   assert.equal(second.status, 201, JSON.stringify(second.body));
   const secondWorkspace = second.body as { id: string };
+  // The scope-selected alias used by the web client must list the same data.
+  const listedWorkspaces = await request('GET', '/v1/workspaces', {
+    cookies: ownerCookies,
+    headers: { 'x-atlas-organization': organizationId },
+  });
+  assert.equal(listedWorkspaces.status, 200, JSON.stringify(listedWorkspaces.body));
+  assert.ok(
+    (listedWorkspaces.body.workspaces as Array<{ id: string }>).some(
+      (workspace) => workspace.id === secondWorkspace.id,
+    ),
+  );
 
   // A member of the organisation with no membership in the second workspace.
   const client = new pg.Client({ connectionString: database.ownerUrl });

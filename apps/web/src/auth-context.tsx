@@ -42,6 +42,23 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+function storedValue(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storeValue(key: string, value: string | null): void {
+  try {
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch {
+    // Storage can be unavailable; the in-memory selection still works.
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }): JSX.Element {
   const [status, setStatus] = useState<SessionStatus>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -49,8 +66,21 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
   const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
-  const [activeOrganizationId, setActiveOrganizationId] = useState<string | null>(null);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  // The selected scope survives a reload; it is only a preference, and every
+  // request is still re-authorized by the server.
+  const [activeOrganizationId, setActiveOrganizationId] = useState<string | null>(() =>
+    storedValue('atlas.activeOrganizationId'),
+  );
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() =>
+    storedValue('atlas.activeWorkspaceId'),
+  );
+
+  useEffect(() => {
+    storeValue('atlas.activeOrganizationId', activeOrganizationId);
+  }, [activeOrganizationId]);
+  useEffect(() => {
+    storeValue('atlas.activeWorkspaceId', activeWorkspaceId);
+  }, [activeWorkspaceId]);
   const [access, setAccess] = useState<AccessSummary | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -102,11 +132,19 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
       const preferred =
         list.organizations.find((organization) => organization.id === activeOrganizationId) ??
         list.organizations[0];
+      const keepWorkspace = preferred?.id === activeOrganizationId ? activeWorkspaceId : null;
       setActiveOrganizationId(preferred?.id ?? null);
-      setActiveWorkspaceId(null);
+      if (!keepWorkspace) setActiveWorkspaceId(null);
       setWorkspaces([]);
       setStatus('authenticated');
-      await refreshAccess(preferred ? { organizationId: preferred.id } : {});
+      await refreshAccess(
+        preferred
+          ? {
+              organizationId: preferred.id,
+              ...(keepWorkspace ? { workspaceId: keepWorkspace } : {}),
+            }
+          : {},
+      );
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         clearSessionState();
@@ -159,22 +197,35 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
     [activeOrganizationId, refreshAccess],
   );
 
-  const loadWorkspaces = useCallback(async (organizationId: string) => {
-    try {
-      const result = await api.workspaces({ organizationId });
-      setWorkspaces(
-        result.workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name })),
-      );
-    } catch {
-      setWorkspaces([]);
-    }
-  }, []);
+  const loadWorkspaces = useCallback(
+    async (organizationId: string, selectedWorkspaceId: string | null) => {
+      try {
+        const result = await api.workspaces({ organizationId });
+        const mapped = result.workspaces.map((workspace) => ({
+          id: workspace.id,
+          name: workspace.name,
+        }));
+        setWorkspaces(mapped);
+        // A stored workspace that no longer exists (or belongs to another
+        // organisation) is discarded rather than sent to the server.
+        if (
+          selectedWorkspaceId &&
+          !mapped.some((workspace) => workspace.id === selectedWorkspaceId)
+        ) {
+          setActiveWorkspaceId(null);
+        }
+      } catch {
+        setWorkspaces([]);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (status === 'authenticated' && activeOrganizationId) {
-      void loadWorkspaces(activeOrganizationId);
+      void loadWorkspaces(activeOrganizationId, activeWorkspaceId);
     }
-  }, [status, activeOrganizationId, loadWorkspaces]);
+  }, [status, activeOrganizationId, activeWorkspaceId, loadWorkspaces]);
 
   const signOut = useCallback(async () => {
     try {
@@ -236,8 +287,12 @@ export function useAuth(): AuthState {
 
 export function useContextHeaders(): ContextHeaders {
   const { activeOrganizationId, activeWorkspaceId } = useAuth();
-  const headers: ContextHeaders = {};
-  if (activeOrganizationId) headers.organizationId = activeOrganizationId;
-  if (activeWorkspaceId) headers.workspaceId = activeWorkspaceId;
-  return headers;
+  // A stable object is required: pages use these headers as effect/callback
+  // dependencies, and a fresh object on every render caused a fetch loop.
+  return useMemo(() => {
+    const headers: ContextHeaders = {};
+    if (activeOrganizationId) headers.organizationId = activeOrganizationId;
+    if (activeWorkspaceId) headers.workspaceId = activeWorkspaceId;
+    return headers;
+  }, [activeOrganizationId, activeWorkspaceId]);
 }

@@ -124,6 +124,35 @@ export function createTenancyRouter(routes: TenancyRoutes): Router {
     }
   });
 
+  // Scope-selected aliases used by the web client. The organisation comes from
+  // the verified request context, never from the body.
+  router.get('/workspaces', async (_req, res, next) => {
+    try {
+      const principal = principalOf(res);
+      if (!principal) throw forbidden(getCorrelationId(res));
+      res.status(200).json({
+        workspaces: await routes.workspaces?.list(principal, scopeOf(res), getCorrelationId(res)),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/workspaces', async (req, res, next) => {
+    try {
+      const principal = principalOf(res);
+      if (!principal) throw forbidden(getCorrelationId(res));
+      const input = parseBody(workspaceCreateSchema, req.body);
+      res
+        .status(201)
+        .json(
+          await routes.workspaces?.create(principal, scopeOf(res), input, getCorrelationId(res)),
+        );
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post('/organizations/:id/workspaces', async (req, res, next) => {
     try {
       ensureOrganizationMatch(req, res);

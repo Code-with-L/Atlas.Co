@@ -234,8 +234,13 @@ export class TrustGateway {
     if (!principal) throw unauthorized(correlationId);
     const reference = decisionReference(correlationId);
 
-    // Authenticated principals may create their first organisation; no tenant exists yet.
-    if (action === 'organization.create') {
+    // Authenticated principals may create their first organisation and list
+    // their own organisations before a tenant is selected. The list query is
+    // membership-scoped, so no tenant context is required or trusted.
+    if (
+      action === 'organization.create' ||
+      (action === 'organization.read' && !scope.organizationId)
+    ) {
       return {
         reference,
         principalId: principal.userId,
