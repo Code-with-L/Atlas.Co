@@ -44,6 +44,7 @@ Evidence: `docs/product/D6_IMPLEMENTATION_REPORT.md`, `D7_IMPLEMENTATION_REPORT.
 | Builds | `npm run build` | Pass |
 | Hosted PostgreSQL integration | `.github/workflows/d2-postgres-verification.yml` | 19 passed, 0 failed, 0 skipped |
 | Deployment rehearsal | CI job: migrate, idempotent re-migrate, build, production-mode start, readiness, restart, structured logs | Passed 15 Dec 2026 |
+| Restore-verification rehearsal | CI job: database copy, ledger and forced-RLS parity, `NOBYPASSRLS`, API readiness against the restored copy | Passed 15 Dec 2026; logical backup/RPO/RTO still open |
 | Unit coverage (API only) | Node `--experimental-test-coverage` | 54.78% lines, 80.25% branches, 27.85% functions — database paths excluded; threshold open |
 
 The exact hosted workflow URL for the release candidate commit must be filled in when the candidate is frozen. Every candidate commit must have its own green hosted run.

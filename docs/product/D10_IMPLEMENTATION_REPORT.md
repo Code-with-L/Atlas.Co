@@ -22,13 +22,14 @@
 
 - `npm run check`: **PASS** — typecheck, lint, format, API unit tests **71 passed**, web unit tests **46 passed**, both production builds.
 - Hosted PostgreSQL workflow: **success**, 19 integration tests passed, migration container cleaned up.
-- **Deployment rehearsal (hosted, executed 15 Dec 2026):** the CI job now creates a release-shaped database, applies every migration, re-runs migrations to prove forward-only idempotency, builds the API, starts `apps/api/dist/server.js` in production configuration, verifies `/health/ready` (`database: ok`, required) and `/health/live`, kills and restarts the process, verifies readiness again, checks structured `atlas-api`/`production` JSON logs, then drops the database. Output: `readiness verified: ready` twice and `Deployment rehearsal passed`.
-- Workflow: https://github.com/Code-with-L/Atlas.Co/actions/runs/49452234936
-- Rehearsal commit: `6d3601484321bb244e2530ec9f58bb2a959bc4af6d7f0d842a8d9c4f2667335b`
+- **Deployment rehearsal (hosted, executed 15 Dec 2026):** the CI job creates a release-shaped database, applies every migration, re-runs migrations to prove forward-only idempotency, builds the API, starts `apps/api/dist/server.js` in production configuration, verifies `/health/ready` (`database: ok`, required) and `/health/live`, kills and restarts the process, verifies readiness again, checks structured `atlas-api`/`production` JSON logs, then drops the database.
+- **Restore-verification rehearsal (hosted, executed 15 Dec 2026):** a copy of the release database is restored, its migration ledger and forced-RLS table count must match the source, `atlas_app` must remain `NOBYPASSRLS`, and the API is started against the restored copy and must report readiness. This exercises the restore verification checklist, not a backup product or RPO/RTO. Output: three `readiness verified: ready` lines and `Deployment rehearsal passed: migrate, idempotent re-migrate, build, start, readiness, restart, restore verification, structured logs.`
+- Workflow: https://github.com/Code-with-L/Atlas.Co/actions/runs/49453091476
+- Rehearsal commit: `b2878cb9a57ac819c971c54a37f3aa6d4282f17918af5b9b2ebdc268b6431ace`
 
 ## 2a. What the rehearsal proves and does not prove
 
-It proves the release mechanics (migration from empty, idempotent re-migration, production-mode startup, dependency readiness, process restart, structured logs) against disposable PostgreSQL. It does **not** prove a real deployment, HA, pooler behaviour, backup/restore, or telemetry export; those need the open decisions below and a production-like environment.
+It proves the release mechanics (migration from empty, idempotent re-migration, production-mode startup, dependency readiness, process restart, database-copy restore verification, structured logs) against disposable PostgreSQL. It does **not** prove a real deployment, HA, pooler behaviour, logical backup/restore with a backup product, RPO/RTO, or telemetry export; those need the open decisions below and a production-like environment.
 
 ## 3. What remains before a release decision
 

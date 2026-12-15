@@ -73,7 +73,7 @@ jobs:
       # production configuration, verify readiness/liveness, restart it and
       # verify again. No deployment product is selected, so this rehearses the
       # release mechanics on the disposable CI database.
-      - name: Deployment rehearsal (migrate, build, start, readiness, restart)
+      - name: Deployment rehearsal (migrate, build, start, readiness, restart, restore)
         env:
           PGPASSWORD: ${{ secrets.D2_CI_POSTGRES_PASSWORD || 'atlas-ci-test-only' }}
         run: |
