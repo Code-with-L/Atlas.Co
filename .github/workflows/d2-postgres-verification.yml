@@ -67,3 +67,87 @@ jobs:
 
       - name: Run D.2 database integration suite (migrations applied via node-pg-migrate)
         run: npm run test:db
+
+      # D.10 deployment rehearsal: apply migrations to a release-shaped
+      # database, prove re-migration is idempotent, build, start the API in
+      # production configuration, verify readiness/liveness, restart it and
+      # verify again. No deployment product is selected, so this rehearses the
+      # release mechanics on the disposable CI database.
+      - name: Deployment rehearsal (migrate, build, start, readiness, restart)
+        env:
+          PGPASSWORD: ${{ secrets.D2_CI_POSTGRES_PASSWORD || 'atlas-ci-test-only' }}
+        run: |
+          set -euo pipefail
+          OWNER="postgresql://atlas_ci_owner:${PGPASSWORD}@127.0.0.1:5432"
+          DB=atlas_release_rehearsal
+          MIGRATION_URL="$OWNER/${DB}"
+          APP_URL="postgresql://atlas_app@127.0.0.1:5432/${DB}"
+          LOG=/tmp/atlas-rehearsal.log
+          READY=/tmp/atlas-ready.json
+
+          psql "$OWNER/postgres" -c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)"
+          psql "$OWNER/postgres" -c "CREATE DATABASE ${DB}"
+
+          DATABASE_MIGRATION_URL="$MIGRATION_URL" npm run migrate
+          LEDGER_BEFORE=$(psql "$MIGRATION_URL" -tAc "SELECT count(*) FROM atlas_migrations")
+          test "$LEDGER_BEFORE" -gt 0
+          # Forward-only migrations must be safe to re-run as a no-op.
+          DATABASE_MIGRATION_URL="$MIGRATION_URL" npm run migrate
+          LEDGER_AFTER=$(psql "$MIGRATION_URL" -tAc "SELECT count(*) FROM atlas_migrations")
+          test "$LEDGER_BEFORE" = "$LEDGER_AFTER"
+
+          npm run build --workspace @atlas/api
+
+          start_api() {
+            NODE_ENV=production \
+            DATABASE_URL="$APP_URL" \
+            DATABASE_MIGRATION_URL="$MIGRATION_URL" \
+            OIDC_ISSUER="https://issuer.invalid" \
+            OIDC_AUDIENCE="atlas" \
+            OIDC_JWKS_URL="https://issuer.invalid/jwks" \
+            OIDC_CLIENT_ID="atlas" \
+            OIDC_REDIRECT_URI="https://app.invalid/auth/callback" \
+            APP_BASE_URL="https://app.invalid" \
+            PORT=3100 LOG_LEVEL=info \
+            node apps/api/dist/server.js >> "$LOG" 2>&1 &
+            API_PID=$!
+          }
+
+          wait_ready() {
+            for _ in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1:3100/health/ready -o "$READY"; then
+                return 0
+              fi
+              sleep 1
+            done
+            cat "$READY" 2>/dev/null || true
+            cat "$LOG"
+            return 1
+          }
+
+          verify_ready() {
+            node -e "const r=JSON.parse(require('fs').readFileSync('$READY','utf8')); if(r.status!=='ready') process.exit(1); const db=r.checks.find(c=>c.name==='database'); if(!db||db.status!=='ok'||!db.required) process.exit(1); console.log('readiness verified:', r.status);"
+            curl -fsS http://127.0.0.1:3100/health/live
+            echo
+          }
+
+          : > "$LOG"
+          start_api
+          wait_ready
+          verify_ready
+          kill "$API_PID" || true
+          wait "$API_PID" || true
+
+          # Restart rehearsal: durable state and readiness survive a process restart.
+          start_api
+          wait_ready
+          verify_ready
+          kill "$API_PID" || true
+          wait "$API_PID" || true
+
+          # Observability check: structured, service-tagged JSON logs.
+          grep -q '"service":"atlas-api"' "$LOG"
+          grep -q '"environment":"production"' "$LOG"
+
+          psql "$OWNER/postgres" -c "DROP DATABASE ${DB} WITH (FORCE)"
+          echo "Deployment rehearsal passed: migrate, idempotent re-migrate, build, start, readiness, restart, structured logs."
